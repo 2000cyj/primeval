@@ -11,7 +11,10 @@ export type Skill = {
   sourceKey?: string
   /** 使用该 Skill 的智能体名称（来自「智能体」页的真实绑定） */
   agentNames: string[]
+  /** 更新时间（显示用的格式化文案） */
   updated: string
+  /** 更新时间的原始值（epoch 毫秒）—— 排序按它，不按格式化后的字符串 */
+  updatedAtMs: number
   icon: Component
   /** 图标底色 */
   iconBg: string

@@ -3,7 +3,16 @@ import { computed, onActivated, onDeactivated, onMounted, ref, watch, type Compo
 import { NButton, NCheckbox, NIcon, NModal, NSpace, NSwitch, NTag, useMessage } from 'naive-ui'
 import { Plus, RefreshCw } from 'lucide-vue-next'
 import { Github } from 'lucide-vue-next'
-import { Copy, Download, FolderInput, Globe, Monitor, Pencil } from 'lucide-vue-next'
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  Download,
+  FolderInput,
+  Globe,
+  Monitor,
+  Pencil,
+} from 'lucide-vue-next'
 import { type Skill } from '@/data/skills'
 import { useCreatedAgents } from '@/data/createdAgents'
 import {
@@ -99,13 +108,46 @@ const matchFilters = (skill: Skill): boolean => {
   return true
 }
 
+/**
+ * 更新时间列的排序方向。
+ *
+ * 默认降序（新的在前）—— 后端返回的本来就是这个顺序，
+ * 所以刚打开页面时看到的顺序不变。
+ */
+const sortByTimeDesc = ref(true)
+
+/** 点「更新时间」表头 —— 降序 / 升序来回切 */
+const toggleTimeSort = (): void => {
+  sortByTimeDesc.value = !sortByTimeDesc.value
+}
+
+/**
+ * 按更新时间排序。
+ *
+ * 取不到修改时间的（显示「—」的）**永远排最后** —— 不管什么方向。
+ * 它们是「未知」，不是「很旧」，混在时间里排会让人以为它们最久远。
+ */
+const sortByTime = (list: Skill[]): Skill[] => {
+  const sorted = [...list]
+  sorted.sort((a, b) => {
+    const left = a.updatedAtMs ?? 0
+    const right = b.updatedAtMs ?? 0
+    if (left === 0 && right === 0) return 0
+    if (left === 0) return 1
+    if (right === 0) return -1
+    return sortByTimeDesc.value ? right - left : left - right
+  })
+  return sorted
+}
+
 const visibleSkills = computed(() => {
   const keyword = query.value.trim().toLowerCase()
-  return skillList.value.filter((skill) => {
+  const list = skillList.value.filter((skill) => {
     if (!matchFilters(skill)) return false
     if (!keyword) return true
     return `${skill.name}${skill.description}`.toLowerCase().includes(keyword)
   })
+  return sortByTime(list)
 })
 
 /**
@@ -283,6 +325,8 @@ const toDisplaySkill = (info: SkillInfo): Skill => {
     agentNames: agentNamesFor(info.relativePath),
     // 取不到文件修改时间时后端给 0 —— 那是「未知」，不是 1970 年
     updated: info.updatedAtMs ? formatDateTime(info.updatedAtMs) : '—',
+    // 排序用原始值 —— 格式化后的字符串没法比大小
+    updatedAtMs: info.updatedAtMs,
     icon: sourceIcon(info.source),
     iconBg,
     iconColor,
@@ -533,7 +577,19 @@ const onDuplicated = (info: SkillInfo) => {
         <span role="columnheader">名称</span>
         <span role="columnheader">数据来源</span>
         <span role="columnheader">使用者</span>
-        <span role="columnheader">更新时间</span>
+        <span role="columnheader" :aria-sort="sortByTimeDesc ? 'descending' : 'ascending'">
+          <button type="button" class="col-sort" @click="toggleTimeSort">
+            <span>更新时间</span>
+            <span class="sort-arrows" aria-hidden="true">
+              <NIcon :size="12" class="sort-icon" :class="{ on: !sortByTimeDesc }">
+                <ArrowUp />
+              </NIcon>
+              <NIcon :size="12" class="sort-icon" :class="{ on: sortByTimeDesc }">
+                <ArrowDown />
+              </NIcon>
+            </span>
+          </button>
+        </span>
         <span role="columnheader">状态</span>
         <span role="columnheader"><span class="sr-only">操作</span></span>
       </div>
@@ -858,6 +914,46 @@ const onDuplicated = (info: SkillInfo) => {
   font-size: 12px;
   color: var(--c-text-3);
   white-space: nowrap;
+}
+
+/* 可排序的表头 —— 看起来还是表头，鼠标移上去能点 */
+.col-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.col-sort:hover {
+  color: var(--c-text);
+}
+
+/* 上下一对箭头 —— 当前方向的那个点亮 */
+.sort-arrows {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.sort-icon {
+  color: var(--c-text-4);
+}
+
+.sort-icon.on {
+  color: var(--c-text-2);
+}
+
+.col-sort:hover .sort-icon {
+  color: var(--c-text-3);
+}
+
+.col-sort:hover .sort-icon.on {
+  color: var(--c-text);
 }
 
 .cell-actions {

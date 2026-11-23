@@ -272,4 +272,113 @@ describe('SkillsView', () => {
     const after = invokeMock.mock.calls.filter((item) => item[0] === 'skills_list').length
     expect(after).toBeGreaterThan(before)
   })
+
+  // ── 更新时间排序 ──────────────────────────────────────────
+
+  /** 三个 skill，更新时间各不相同（外加一个取不到时间的） */
+  const sortableSkills = [
+    { ...storedSkills[0], name: '旧的', relativePath: 'skills/旧的', updatedAtMs: 1000 },
+    { ...storedSkills[0], name: '新的', relativePath: 'skills/新的', updatedAtMs: 3000 },
+    { ...storedSkills[0], name: '中的', relativePath: 'skills/中的', updatedAtMs: 2000 },
+    { ...storedSkills[0], name: '没时间的', relativePath: 'skills/没时间的', updatedAtMs: 0 },
+  ]
+
+  /** 表里的名字顺序 */
+  const names = (wrapper: Awaited<ReturnType<typeof mountView>>) =>
+    rows(wrapper).map((row) => row.find('.cell-title').text())
+
+  it('默认按更新时间降序（新的在前）', async () => {
+    invokeMock.mockImplementation((command: string) =>
+      command === 'skills_list' ? Promise.resolve(sortableSkills) : Promise.resolve(null),
+    )
+    const wrapper = await mountView()
+
+    expect(names(wrapper)).toEqual(['新的', '中的', '旧的', '没时间的'])
+  })
+
+  it('点「更新时间」表头切到升序，再点切回来', async () => {
+    invokeMock.mockImplementation((command: string) =>
+      command === 'skills_list' ? Promise.resolve(sortableSkills) : Promise.resolve(null),
+    )
+    const wrapper = await mountView()
+
+    const header = wrapper.find('.col-sort')
+    expect(header.exists()).toBe(true)
+
+    await header.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(names(wrapper)).toEqual(['旧的', '中的', '新的', '没时间的'])
+
+    await header.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(names(wrapper)).toEqual(['新的', '中的', '旧的', '没时间的'])
+  })
+
+  it('排序状态写在表头的 aria-sort 上', async () => {
+    invokeMock.mockImplementation((command: string) =>
+      command === 'skills_list' ? Promise.resolve(sortableSkills) : Promise.resolve(null),
+    )
+    const wrapper = await mountView()
+
+    const columnHeader = wrapper.find('[role="columnheader"][aria-sort]')
+    expect(columnHeader.attributes('aria-sort')).toBe('descending')
+
+    await columnHeader.find('.col-sort').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[role="columnheader"][aria-sort]').attributes('aria-sort')).toBe(
+      'ascending',
+    )
+  })
+
+  it('表头是上下一对箭头，当前方向的那个点亮', async () => {
+    invokeMock.mockImplementation((command: string) =>
+      command === 'skills_list' ? Promise.resolve(sortableSkills) : Promise.resolve(null),
+    )
+    const wrapper = await mountView()
+
+    const header = wrapper.find('.col-sort')
+    // 两个箭头都在 —— 不是只显示一个
+    expect(header.findAll('.sort-icon')).toHaveLength(2)
+    // 默认降序 → 下面那个（ArrowDown）亮
+    expect(header.findAll('.sort-icon')[0]!.classes()).not.toContain('on')
+    expect(header.findAll('.sort-icon')[1]!.classes()).toContain('on')
+
+    // 切到升序 → 上面那个（ArrowUp）亮
+    await header.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('.sort-icon')[0]!.classes()).toContain('on')
+    expect(wrapper.findAll('.sort-icon')[1]!.classes()).not.toContain('on')
+  })
+
+  it('取不到更新时间的排最后，不管什么方向', async () => {
+    invokeMock.mockImplementation((command: string) =>
+      command === 'skills_list' ? Promise.resolve(sortableSkills) : Promise.resolve(null),
+    )
+    const wrapper = await mountView()
+
+    // 降序：没时间的在最后
+    expect(names(wrapper).at(-1)).toBe('没时间的')
+
+    // 升序：还是在最后 —— 它是「未知」，不是「很旧」
+    await wrapper.find('.col-sort').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(names(wrapper).at(-1)).toBe('没时间的')
+  })
+
+  it('排序跟搜索、筛选叠在一起用', async () => {
+    invokeMock.mockImplementation((command: string) =>
+      command === 'skills_list' ? Promise.resolve(sortableSkills) : Promise.resolve(null),
+    )
+    const wrapper = await mountView()
+
+    // 搜「的」——四个都命中
+    await wrapper.get('input').setValue('的')
+    await wrapper.vm.$nextTick()
+    expect(rows(wrapper)).toHaveLength(4)
+
+    // 再点排序，顺序跟着变
+    await wrapper.find('.col-sort').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(names(wrapper)).toEqual(['旧的', '中的', '新的', '没时间的'])
+  })
 })
