@@ -185,4 +185,42 @@ describe('编辑智能体页', () => {
     expect(disk[0]!.name).toBe('老名字')
     expect(wrapper.findComponent(AgentEditView).emitted('saved')).toBeUndefined()
   })
+
+  it('「在终端运行」里给出运行、新增、修改三条命令行', async () => {
+    stub()
+    const created = await createAgent({ name: '知识助手' })
+
+    const wrapper = await mountView(created.id)
+
+    // 三条都在同一张卡片里，顺序：新增 → 修改 → 运行
+    expect(wrapper.findAll('.run-card')).toHaveLength(1)
+    const commands = wrapper.findAll('.run-code').map((item) => item.text())
+    expect(commands).toEqual([
+      'agentspace install 知识助手',
+      'agentspace update 知识助手',
+      'agentspace run 知识助手',
+    ])
+    // 各自带标签
+    expect(wrapper.findAll('.cmd-tag').map((item) => item.text())).toEqual(['新增', '修改', '运行'])
+
+    // 三条命令各有自己的复制按钮
+    const labels = wrapper.findAll('.run-cmd button').map((item) => item.attributes('aria-label'))
+    expect(labels).toEqual(['复制新增命令', '复制修改命令', '复制启动命令'])
+  })
+
+  it('改了名字后，三条命令都跟着变（智能体是按名字找的）', async () => {
+    stub()
+    const created = await createAgent({ name: '老名字' })
+
+    const wrapper = await mountView(created.id)
+    await wrapper.find('#agent-name input').setValue('新名字')
+    await wrapper.vm.$nextTick()
+
+    const commands = wrapper.findAll('.run-code').map((item) => item.text())
+    expect(commands).toEqual([
+      'agentspace install 新名字',
+      'agentspace update 新名字',
+      'agentspace run 新名字',
+    ])
+  })
 })

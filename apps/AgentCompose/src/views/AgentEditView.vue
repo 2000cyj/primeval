@@ -87,9 +87,27 @@ const save = async (): Promise<void> => {
  */
 const runCommand = computed(() => `agentspace run ${name.value.trim()}`)
 
-const copyRunCommand = (): void => {
-  void navigator.clipboard?.writeText(runCommand.value)
-  message.success('已复制启动命令')
+/**
+ * 在终端里把智能体装进当前目录（不启动）。
+ *
+ * 跟 `run` 平级 —— 都是对**当前目录**做事的：
+ * run 跑起来、install 装进去、update 更新已装的那份。
+ *
+ * 名称是命令的一部分 —— 名称改了命令也跟着变，所以这里跟着 name 走。
+ */
+const installCommand = computed(() => `agentspace install ${name.value.trim()}`)
+
+/**
+ * 在终端里更新当前目录里已装的智能体（不启动）。
+ *
+ * 名称同上 —— 当前智能体的名字。
+ */
+const updateCommand = computed(() => `agentspace update ${name.value.trim()}`)
+
+/** 复制一条命令 */
+const copyCommand = (text: string, label: string): void => {
+  void navigator.clipboard?.writeText(text)
+  message.success(label)
 }
 </script>
 
@@ -129,14 +147,62 @@ const copyRunCommand = (): void => {
       <section class="card run-card">
         <h3 class="card-title">在终端运行</h3>
         <p class="run-hint">
-          在项目目录里敲这条命令，会把绑定的 Skills、指令和 MCP 落到当前目录， 然后用 Pi
-          打开这个智能体。
+          这三条都是对当前目录做事的：install 装进去，update 更新已装的那份， run 跑起来。
+          智能体是按名字找的，所以改了名这几条命令也得跟着改。
         </p>
         <div class="run-cmd">
+          <span class="cmd-tag">新增</span>
+          <code class="run-code">{{ installCommand }}</code>
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="tiny"
+                secondary
+                aria-label="复制新增命令"
+                @click="copyCommand(installCommand, '已复制新增命令')"
+              >
+                <template #icon>
+                  <NIcon :size="13">
+                    <Copy />
+                  </NIcon>
+                </template>
+              </NButton>
+            </template>
+            复制命令
+          </NTooltip>
+        </div>
+        <div class="run-cmd">
+          <span class="cmd-tag">修改</span>
+          <code class="run-code">{{ updateCommand }}</code>
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="tiny"
+                secondary
+                aria-label="复制修改命令"
+                @click="copyCommand(updateCommand, '已复制修改命令')"
+              >
+                <template #icon>
+                  <NIcon :size="13">
+                    <Copy />
+                  </NIcon>
+                </template>
+              </NButton>
+            </template>
+            复制命令
+          </NTooltip>
+        </div>
+        <div class="run-cmd">
+          <span class="cmd-tag">运行</span>
           <code class="run-code">{{ runCommand }}</code>
           <NTooltip trigger="hover">
             <template #trigger>
-              <NButton size="tiny" secondary aria-label="复制启动命令" @click="copyRunCommand">
+              <NButton
+                size="tiny"
+                secondary
+                aria-label="复制启动命令"
+                @click="copyCommand(runCommand, '已复制启动命令')"
+              >
                 <template #icon>
                   <NIcon :size="13">
                     <Copy />
@@ -181,6 +247,22 @@ const copyRunCommand = (): void => {
   background: var(--c-bg);
   border: 1px solid var(--c-border);
   border-radius: 6px;
+}
+
+/* 两行命令之间留点缝 */
+.run-cmd + .run-cmd {
+  margin-top: 8px;
+}
+
+/* 「新增」「修改」的小标签 */
+.cmd-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--c-surface-sunken);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--c-text-3);
 }
 
 .run-code {
