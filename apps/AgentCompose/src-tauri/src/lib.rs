@@ -800,6 +800,26 @@ fn encode_component(value: &str) -> String {
 
 /// 把 `agentspace` 命令装到终端能直接敲的地方。
 ///
+/// 在给定的 PATH 文本里找 `agentspace`。
+///
+/// **PATH 上才是真正「装好了」** —— 用户在终端里敲得到才算数。
+///
+/// 只查我们自己那几个目录会漏：
+/// npm 全局装的、scoop 装的、winget 装的，路径都不在我们候选里。
+fn find_in_path(path_text: &str, exe_name: &str) -> Option<PathBuf> {
+    path_text
+        .split(if cfg!(windows) { ';' } else { ':' })
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|dir| PathBuf::from(dir).join(exe_name))
+        .find(|path| path.is_file())
+}
+
+/// 在当前进程的 PATH 上找 `agentspace`。
+fn find_on_path(exe_name: &str) -> Option<PathBuf> {
+    find_in_path(&std::env::var("PATH").unwrap_or_default(), exe_name)
+}
+
 /// `agentspace` 命令行的安装状态。
 ///
 /// 桌面端启动时会把命令装到一个 PATH 上的目录里。
@@ -819,14 +839,37 @@ fn cli_status(app: AppHandle) -> Value {
     if let Some(home) = home {
         candidates.push(home.join(".agent-compose").join("bin"));
     }
-    let found = candidates
-        .iter()
-        .map(|dir| dir.join(exe_name))
-        .find(|path| path.is_file());
+    // 先扫 PATH —— 终端里敲得到的位置才算真装了
+    let on_path = find_on_path(exe_name);
+    let found = on_path.clone().or_else(|| {
+        candidates
+            .iter()
+            .map(|dir| dir.join(exe_name))
+            .find(|path| path.is_file())
+    });
     json!({
         "installed": found.is_some(),
         "path": found.map(|path| path.to_string_lossy().to_string()),
         "command": "agentspace",
+        // 装是装了，但在不在 PATH 上 —— 不在的话终端里敲不到
+        "onPath": on_path.is_some(),
+    })
+}
+
+/// 装命令行（用户在设置页点了「安装」）。
+///
+/// 跟启动时自动装的是同一套逻辑 —— [`install_cli`]。
+/// 装完返回新的状态，界面直接更新。
+#[tauri::command]
+fn cli_install(app: AppHandle) -> Value {
+    let installed = install_cli(&app);
+    let exe_name = if cfg!(windows) { "agentspace.exe" } else { "agentspace" };
+    let on_path = find_on_path(exe_name);
+    json!({
+        "installed": installed.is_some(),
+        "path": installed.map(|path| path.to_string_lossy().to_string()),
+        "command": "agentspace",
+        "onPath": on_path.is_some(),
     })
 }
 
@@ -1176,6 +1219,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             cli_status,
+            cli_install,
             app_version,
             agents::agents_scan,
             agents::agents_installations,
@@ -1299,5 +1343,44 @@ mod cli_tests {
         let output = r"HKEY_CURRENT_USER\Environment
     NVM_HOME    REG_EXPAND_SZ    D:\nvm";
         assert_eq!(read_path_value(output), "");
+    }
+
+    #[test]
+    fn find_in_path_looks_in_every_path_dir() {
+        // 造一个临时目录，当成 PATH 里的一个目录
+        let dir = std::env::temp_dir().join(format!("agentspace-onpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("agentspace.exe");
+        std::fs::write(&exe, "x").unwrap();
+
+        // 前面放着一个不存在的目录，真正的那个在中间
+        let path = format!(
+            "{}{}{}{}{}",
+            dir.join("nope").to_string_lossy(),
+            if cfg!(windows) { ";" } else { ":" },
+            dir.to_string_lossy(),
+            if cfg!(windows) { ";" } else { ":" },
+            dir.join("nope2").to_string_lossy(),
+        );
+
+        let found = find_in_path(&path, "agentspace.exe");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(found, Some(exe));
+    }
+
+    #[test]
+    fn find_in_path_returns_none_when_absent() {
+        assert_eq!(find_in_path("", "agentspace.exe"), None);
+        assert_eq!(
+            find_in_path(
+                &std::env::temp_dir()
+                    .join("definitely-not-here-xyz")
+                    .to_string_lossy(),
+                "agentspace.exe"
+            ),
+            None
+        );
     }
 }

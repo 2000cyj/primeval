@@ -10,6 +10,7 @@ import {
   Info,
   RotateCcw,
   Save,
+  ScanSearch,
   Search,
   TestTube2,
   Trash2,
@@ -24,7 +25,7 @@ import {
   type DetectedProxy,
   type ProxyInfo,
 } from '@/api/proxy'
-import { getCliStatus, type CliStatus } from '@/api/cli'
+import { getCliStatus, installCli, type CliStatus } from '@/api/cli'
 import {
   createAutoBackup,
   deleteAutoBackup,
@@ -309,6 +310,52 @@ const copyCliCommand = (): void => {
   message.success('已复制命令')
 }
 
+/** 正在检测命令行 */
+const detecting = ref(false)
+/** 正在安装命令行（跟应用自身的更新安装分开 —— 那个叫 installing） */
+const installingCli = ref(false)
+
+/**
+ * 自动检测命令行。
+ *
+ * 扫一遍 PATH —— 终端里敲得到的位置才算真装了
+ * （npm 全局装的、scoop 装的都不在我们自己的候选目录里）。
+ */
+const detectCli = async (): Promise<void> => {
+  if (detecting.value) return
+  detecting.value = true
+  try {
+    cli.value = await getCliStatus()
+    if (cli.value?.installed) {
+      message.success(`已检测到：${cli.value.path ?? 'agentspace'}`)
+    } else {
+      message.warning('没检测到 agentspace 命令')
+    }
+  } catch (error) {
+    message.error(`检测失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    detecting.value = false
+  }
+}
+
+/** 安装命令行 */
+const installCliNow = async (): Promise<void> => {
+  if (installingCli.value) return
+  installingCli.value = true
+  try {
+    cli.value = await installCli()
+    if (cli.value?.installed) {
+      message.success('已安装 —— 新开的终端里可以直接敲 agentspace')
+    } else {
+      message.error('安装失败 —— 没找到可安装的版本')
+    }
+  } catch (error) {
+    message.error(`安装失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    installingCli.value = false
+  }
+}
+
 const load = async () => {
   // 当前版本（编译期常量 + 后端确认）
   await loadCurrentVersion()
@@ -521,13 +568,46 @@ onMounted(load)
             <span class="field-hint">
               {{
                 cli?.installed
-                  ? '已就绪，终端里可以直接敲 agentspace。'
-                  : '还没装好 —— 重启一次桌面端会自动补上。'
+                  ? cli.onPath
+                    ? '已就绪，终端里可以直接敲 agentspace。'
+                    : '装是装了，但不在 PATH 上 —— 终端里敲不到。'
+                  : '还没装好 —— 可以点「安装」补上。'
               }}
             </span>
           </div>
           <div v-if="cli?.path" class="field-row">
             <code class="mono cli-path">{{ cli.path }}</code>
+          </div>
+          <div class="field-row cli-actions">
+            <NButton
+              size="small"
+              secondary
+              :loading="detecting"
+              aria-label="自动检测命令行"
+              @click="detectCli"
+            >
+              <template #icon>
+                <NIcon :size="14">
+                  <ScanSearch />
+                </NIcon>
+              </template>
+              自动检测
+            </NButton>
+            <NButton
+              v-if="!cli?.installed"
+              size="small"
+              type="primary"
+              :loading="installingCli"
+              aria-label="安装命令行"
+              @click="installCliNow"
+            >
+              <template #icon>
+                <NIcon :size="14">
+                  <Download />
+                </NIcon>
+              </template>
+              安装
+            </NButton>
           </div>
         </div>
 
@@ -1182,5 +1262,12 @@ onMounted(load)
   font-size: 12px;
   color: var(--c-text);
   word-break: break-all;
+}
+
+/* 「自动检测」「安装」两个按钮 —— 跟路径分开一行 */
+.cli-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
 }
 </style>

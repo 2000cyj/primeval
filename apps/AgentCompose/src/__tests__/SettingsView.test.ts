@@ -38,6 +38,14 @@ const stubCommands = (): void => {
           installed: true,
           path: 'C:/Users/test/.local/bin/agentspace.exe',
           command: 'agentspace',
+          onPath: true,
+        })
+      case 'cli_install':
+        return Promise.resolve({
+          installed: true,
+          path: 'C:/Users/test/.local/bin/agentspace.exe',
+          command: 'agentspace',
+          onPath: true,
         })
       case 'backup_list':
         return Promise.resolve([])
@@ -144,5 +152,110 @@ describe('系统设置 › 命令行', () => {
 
     expect(wrapper.text()).toContain('已就绪')
     expect(wrapper.get('.cli-path').text()).toContain('agentspace.exe')
+  })
+
+  it('有「自动检测」按钮，点了会重新查一次', async () => {
+    stubCommands()
+    const wrapper = await mountView()
+
+    const detect = wrapper.findAll('button').find((b) => b.text() === '自动检测')
+    expect(detect).toBeTruthy()
+
+    const before = invokeMock.mock.calls.filter((item) => item[0] === 'cli_status').length
+    await detect!.trigger('click')
+    await flushPromises()
+
+    const after = invokeMock.mock.calls.filter((item) => item[0] === 'cli_status').length
+    expect(after).toBeGreaterThan(before)
+  })
+
+  it('装了就不给「安装」按钮', async () => {
+    stubCommands()
+    const wrapper = await mountView()
+
+    const install = wrapper.findAll('button').find((b) => b.text() === '安装')
+    expect(install).toBeUndefined()
+  })
+
+  it('没装就显示「安装」按钮，点了调安装命令', async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'cli_status') {
+        return Promise.resolve({
+          installed: false,
+          path: null,
+          command: 'agentspace',
+          onPath: false,
+        })
+      }
+      if (command === 'cli_install') {
+        return Promise.resolve({
+          installed: true,
+          path: 'C:/Users/test/.local/bin/agentspace.exe',
+          command: 'agentspace',
+          onPath: true,
+        })
+      }
+      switch (command) {
+        case 'proxy_get':
+          return Promise.resolve(proxyInfo)
+        case 'backup_list':
+          return Promise.resolve([])
+        case 'backup_settings_get':
+          return Promise.resolve({
+            autoBackupIntervalHours: 24,
+            keepCount: 10,
+            intervalOptions: [6, 12, 24, 48, 168],
+            keepOptions: [3, 5, 10, 15, 20, 30, 50],
+          })
+        default:
+          return Promise.resolve(null)
+      }
+    })
+    const wrapper = await mountView()
+
+    expect(wrapper.text()).toContain('还没装好')
+    const install = wrapper.findAll('button').find((b) => b.text() === '安装')
+    expect(install).toBeTruthy()
+
+    await install!.trigger('click')
+    await flushPromises()
+    await wrapper.vm.$nextTick()
+
+    // 装上了 —— 路径显示出来，安装按钮也没了
+    expect(invokeMock.mock.calls.some((item) => item[0] === 'cli_install')).toBe(true)
+    expect(wrapper.get('.cli-path').text()).toContain('agentspace.exe')
+    expect(wrapper.findAll('button').find((b) => b.text() === '安装')).toBeUndefined()
+  })
+
+  it('装是装了但不在 PATH 上，要说清楚终端里敲不到', async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'cli_status') {
+        return Promise.resolve({
+          installed: true,
+          path: 'C:/Users/test/.agent-compose/bin/agentspace.exe',
+          command: 'agentspace',
+          onPath: false,
+        })
+      }
+      switch (command) {
+        case 'proxy_get':
+          return Promise.resolve(proxyInfo)
+        case 'backup_list':
+          return Promise.resolve([])
+        case 'backup_settings_get':
+          return Promise.resolve({
+            autoBackupIntervalHours: 24,
+            keepCount: 10,
+            intervalOptions: [6, 12, 24, 48, 168],
+            keepOptions: [3, 5, 10, 15, 20, 30, 50],
+          })
+        default:
+          return Promise.resolve(null)
+      }
+    })
+    const wrapper = await mountView()
+
+    expect(wrapper.text()).toContain('不在 PATH 上')
+    expect(wrapper.text()).toContain('终端里敲不到')
   })
 })
