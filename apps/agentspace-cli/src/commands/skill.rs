@@ -609,12 +609,21 @@ fn repos(paths: &Paths, args: ReposArgs) -> u8 {
             vec![
                 item.source_url.clone(),
                 item.source_ref.clone().unwrap_or_else(|| "(默认分支)".to_string()),
+                // 仓库里一共有多少个（不是已导入的）
+                if item.total > 0 {
+                    item.total.to_string()
+                } else {
+                    item.skills.len().to_string()
+                },
                 item.skills.len().to_string(),
                 item.skills.join("、"),
             ]
         })
         .collect();
-    output::table(&["仓库", "ref", "数量", "已导入的 skill"], &rows);
+    output::table(
+        &["仓库", "ref", "总数", "已导入", "已导入的 skill"],
+        &rows,
+    );
     println!();
     println!("共 {} 个仓库。", items.len());
     println!("用 `agentspace skill github <仓库> --import` 可以再导一次。");

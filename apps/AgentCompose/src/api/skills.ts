@@ -112,6 +112,8 @@ export interface GitRepo {
   sourceRef: string | null
   /** 从这个仓库导入的 skill 名 */
   skills: string[]
+  /** 仓库里一共有多少个 skill（不是已导入的数量） */
+  total: number
 }
 
 export const SKILL_COMMANDS = {

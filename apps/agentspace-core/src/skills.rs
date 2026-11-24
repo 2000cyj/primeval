@@ -857,6 +857,12 @@ pub struct GitRepo {
     pub source_ref: Option<String>,
     /// 从这个仓库导入的 skill 名。
     pub skills: Vec<String>,
+    /// 仓库里一共有多少个 skill。
+    ///
+    /// 跟 `skills.len()`（已导入的）不是一回事 ——
+    /// 仓库里可能有还没导入的。界面上要把这两个数分开显示，
+    /// 不然用户点进去看到的数量跟列表上写的不一样。
+    pub total: usize,
 }
 
 /// 列出所有「从 git 仓库导入过」的仓库。
@@ -924,6 +930,7 @@ pub fn skills_git_repos(paths: &Paths) -> Result<Vec<GitRepo>, String> {
                     source_url,
                     source_ref,
                     skills: vec![name],
+                    total: 0,
                 });
             }
         }
@@ -931,8 +938,32 @@ pub fn skills_git_repos(paths: &Paths) -> Result<Vec<GitRepo>, String> {
 
     for repo in &mut groups {
         repo.skills.sort();
+        // 仓库里一共有多少个 skill —— 扫本地那份 clone（纯文件操作，不联网）。
+        //
+        // 列表上显示的是这个数，点进去看到的也是它 —— 两个数得一样，
+        // 不然用户会以为「列表说 6 个，点进去却有 12 个」。
+        repo.total = count_repo_skills(paths, &repo.source_url);
     }
     Ok(groups)
+}
+
+/// 数一个仓库里有多少个 skill（扫本地 clone，不联网）。
+///
+/// 跟「点进去看到的」必须用同一套 —— [`importable_skill_dirs`]，
+/// 否则列表上写 10、点进去看到 8，又对不上了。
+///
+/// clone 的位置：`~/.agent-compose/git/<host>/<owner>/<repo>`。
+/// 没拉过（本地没有）就返回 0 —— 调用方会拿已导入的数量兜底。
+fn count_repo_skills(paths: &Paths, source_url: &str) -> usize {
+    let source = crate::git_source::GitSource {
+        repo: source_url.to_string(),
+        reference: None,
+    };
+    let dir = crate::git_source::git_cache_dir(paths, &source);
+    if !dir.join(".git").is_dir() {
+        return 0;
+    }
+    crate::skills::importable_skill_dirs(&dir).len()
 }
 
 /// 启用 / 停用一个 skill。
@@ -1124,6 +1155,126 @@ pub async fn skills_import_url(paths: &Paths, url: String) -> Result<SkillInfo, 
     Ok(info)
 }
 
+/// 找一个目录下所有带 SKILL.md 的 skill 目录（含下一层）。
+///
+/// **根目录自己也算** —— 有些仓库的 skill 就在根上（`SKILL.md`）。
+/// 这种仓库底下的子目录里往往还有别的 skill（路由型的 skill），
+/// 所以根目录自己算，但**还得继续往下找**。
+///
+/// **隐藏目录也找** —— 有些仓库把 skill 全放在 `.claude/skills/` 下
+/// （codegraph 就是），那是这个仓库的正经布局。
+/// 隐藏目录里的副本重不重复，由 [`dedupe_skill_dirs`] 判。
+pub fn find_skill_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    // 根目录自己就是一个 skill（路由型的 skill 常见这种布局）
+    if root.join("SKILL.md").is_file() {
+        out.push(root.to_path_buf());
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        // 固定的那几个噪声目录跳过（`.git` 在里面）
+        if noise_dir_name(&path) {
+            continue;
+        }
+        if path.join("SKILL.md").is_file() {
+            out.push(path);
+            continue;
+        }
+        out.extend(find_skill_dirs(&path));
+    }
+    out.sort();
+    out
+}
+
+/// 扫的时候跳过的目录名。
+fn noise_dir_name(path: &Path) -> bool {
+    let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
+        return false;
+    };
+    name == ".git"
+        || name == "node_modules"
+        || name == "__MACOSX"
+        || name == "target"
+        || name == "dist"
+        || name == "build"
+}
+
+/// 路径里有没有隐藏目录（以 `.` 开头的）。
+pub fn has_hidden_segment(path: &Path) -> bool {
+    path.components().any(|part| {
+        part.as_os_str()
+            .to_string_lossy()
+            .starts_with('.')
+            && part.as_os_str().to_string_lossy() != ".."
+    })
+}
+
+/// 一份目录该比另一份好（同名时留哪份）。
+///
+/// **非隐藏目录优先** —— `.openclaw/skills/x/` 是给别的工具链的适配版，
+/// 跟 `skills/x/` 重名时留后者。
+/// **同样的话浅的优先** —— `skills/x/` 比 `configs/copilot-cli/skills/x/` 准。
+fn better_dir(candidate: &Path, kept: &Path) -> bool {
+    let candidate_hidden = has_hidden_segment(candidate);
+    let kept_hidden = has_hidden_segment(kept);
+    if candidate_hidden != kept_hidden {
+        return !candidate_hidden;
+    }
+    candidate.components().count() < kept.components().count()
+}
+
+/// 一个仓库里能用的 skill 目录。
+///
+/// 跟「界面上列出来的」必须是同一套 —— 列表上写的总数、
+/// 点进去看到的列表、实际导入的，三个数得一样。
+///
+/// - **同名的只留一个** —— 路径浅的、非隐藏目录的优先
+/// - 隐藏目录里的也留 —— 有些仓库（codegraph）就把 skill 全放在
+///   `.claude/skills/` 下，那不是「别的工具链的副本」，是这个仓库的正经布局
+pub fn importable_skill_dirs(root: &Path) -> Vec<PathBuf> {
+    dedupe_skill_dirs(find_skill_dirs(root))
+}
+
+/// 同名的目录只留一个（非隐藏的、浅的优先）。
+///
+/// 一个仓库里可能有同一个 skill 的好几份适配版。全导进去会互相覆盖 ——
+/// 而且留下的那份不一定是想要的。
+pub fn dedupe_skill_dirs(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut best: Vec<(String, PathBuf)> = Vec::new();
+    for dir in dirs {
+        let name = skill_name_of(&dir).to_lowercase();
+        match best.iter_mut().find(|(key, _)| *key == name) {
+            Some((_, kept)) => {
+                if better_dir(&dir, kept) {
+                    *kept = dir;
+                }
+            }
+            None => best.push((name, dir)),
+        }
+    }
+    best.into_iter().map(|(_, dir)| dir).collect()
+}
+
+/// 目录里的 skill 叫什么（frontmatter 的 name，没有就用目录名）。
+fn skill_name_of(dir: &Path) -> String {
+    let raw = std::fs::read_to_string(dir.join("SKILL.md")).unwrap_or_default();
+    let (frontmatter, _) = parse_frontmatter(&raw);
+    let declared = fm_get(&frontmatter, "name");
+    if declared.is_empty() {
+        dir.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+    } else {
+        declared
+    }
+}
+
 /// 从本地目录或压缩包导入 skill。
 /// 批量导入一个目录下的所有 skill。
 ///
@@ -1143,17 +1294,28 @@ pub fn skills_import_local_all(
         return Err("批量导入只支持目录".to_string());
     }
     // 目录自己就是 skill → 当成单个导入
-    if source.join("SKILL.md").is_file() {
+    //
+    // 但里面可能还藏着别的 skill（路由型的仓库：根上那个是入口，
+    // 底下还有一堆真的）—— 那种情况要一起导。
+    let has_nested = fs::read_dir(&source)
+        .map(|entries| {
+            entries.flatten().any(|entry| {
+                let path = entry.path();
+                path.is_dir()
+                    && path.join("SKILL.md").is_file()
+                    && path != source
+            })
+        })
+        .unwrap_or(false);
+    if source.join("SKILL.md").is_file() && !has_nested {
         return skills_import_local(paths, path).map(|info| vec![info]);
     }
 
-    let mut dirs: Vec<PathBuf> = fs::read_dir(&source)
-        .map_err(|e| format!("读目录失败：{e}"))?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir() && path.join("SKILL.md").is_file())
+    // 递归找 —— 跟 git 仓库那条路一样，`skills/<组>/<名>/SKILL.md` 那种也能找着
+    let dirs: Vec<PathBuf> = find_skill_dirs(&source)
+        .into_iter()
+        .filter(|dir| *dir != source)
         .collect();
-    dirs.sort();
     if dirs.is_empty() {
         return Err(format!(
             "{} 里没有找到任何带 SKILL.md 的子目录",
@@ -2127,6 +2289,162 @@ fn name_from_url(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 造一个带 SKILL.md 的目录。
+    fn write_skill(dir: &Path, name: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: 测试用\n---\n\n# {name}\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn find_skill_dirs_includes_root_and_nested() {
+        // 路由型的仓库：根上自己带 SKILL.md，底下还有一堆真的 skill
+        let root = std::env::temp_dir().join(format!("agentspace-core-dirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write_skill(&root, "router");
+        write_skill(&root.join("remote-a"), "remote-a");
+        write_skill(&root.join("group").join("remote-b"), "remote-b");
+
+        let mut rel: Vec<String> = find_skill_dirs(&root)
+            .iter()
+            .map(|dir| {
+                dir.strip_prefix(&root)
+                    .unwrap_or(dir)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        rel.sort();
+        assert_eq!(
+            rel,
+            vec![
+                String::new(), // 根目录自己
+                "group/remote-b".to_string(),
+                "remote-a".to_string(),
+            ]
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn import_local_all_finds_nested_skills_when_root_has_skill_md() {
+        // 路由型的目录：根上是入口，底下还有真的 skill
+        // 以前只看根上那个 —— 底下的全丢了。
+        let home = std::env::temp_dir().join(format!("agentspace-core-importall-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let paths = Paths::new(&home);
+
+        let source = home.join("src");
+        write_skill(&source, "router");
+        write_skill(&source.join("remote-a"), "remote-a");
+        write_skill(&source.join("remote-b"), "remote-b");
+
+        let out = skills_import_local_all(&paths, source.to_string_lossy().to_string()).unwrap();
+        let mut names: Vec<String> = out.iter().map(|item| item.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, vec!["remote-a".to_string(), "remote-b".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn import_local_all_keeps_single_skill_dir_intact() {
+        // 普通的一个 skill 目录 —— 还是当一个 skill 导
+        let home = std::env::temp_dir().join(format!("agentspace-core-single-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let paths = Paths::new(&home);
+
+        let source = home.join("src");
+        write_skill(&source, "my-skill");
+        // 附属文件 —— 不是 skill
+        std::fs::create_dir_all(source.join("references")).unwrap();
+        std::fs::write(source.join("references").join("note.md"), "x").unwrap();
+
+        let out = skills_import_local_all(&paths, source.to_string_lossy().to_string()).unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].name, "my-skill");
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn git_repos_report_total_and_installed_separately() {
+        // 仓库里有 3 个 skill，只导入了 1 个 ——
+        // 列表上要能同时说清「一共 3 个」和「已导入 1 个」。
+        //
+        // 以前只报已导入的数量，界面上写「已导入 N 个」，
+        // 用户点进去看到的是仓库的总数 —— 两个数对不上。
+        let home = std::env::temp_dir().join(format!("agentspace-core-repos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let paths = Paths::new(&home);
+
+        // 导入了 1 个
+        let skill_dir = paths.skills_root().join("remote-a");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        write_skill(&skill_dir, "remote-a");
+        std::fs::write(
+            skill_dir.join(SOURCE_FILE),
+            r#"{"origin":{"type":"git","source_url":"github.com/owner/repo","source_ref":"main"}}"#,
+        )
+        .unwrap();
+
+        // 本地 clone 里仓库有 3 个
+        let clone = paths
+            .root()
+            .join("git")
+            .join("github.com")
+            .join("owner")
+            .join("repo");
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        write_skill(&clone, "router");
+        write_skill(&clone.join("remote-a"), "remote-a");
+        write_skill(&clone.join("remote-b"), "remote-b");
+
+        let repos = skills_git_repos(&paths).unwrap();
+        assert_eq!(repos.len(), 1);
+        assert_eq!(repos[0].total, 3, "仓库里一共有 3 个");
+        assert_eq!(repos[0].skills.len(), 1, "只导入了 1 个");
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn find_skill_dirs_keeps_hidden_dir_when_it_is_the_only_copy() {
+        // codegraph 把 skill 全放在 `.claude/skills/` 下 ——
+        // 隐藏目录一刀切排除的话，这个仓库就变成「一个 skill 都找不到」。
+        let root = std::env::temp_dir().join(format!("agentspace-core-dirs3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write_skill(&root.join(".claude").join("skills").join("add-lang"), "add-lang");
+
+        let dirs = find_skill_dirs(&root);
+        assert_eq!(dirs.len(), 1, "隐藏目录里的也不能一刀切排除");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn importable_skill_dirs_dedupes_same_name_keeping_the_non_hidden_one() {
+        // ponytail：真的在 skills/ 下，适配版在 .openclaw/ 下 ——
+        // 同名的只留真的那份。
+        let root = std::env::temp_dir().join(format!("agentspace-core-dirs4-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write_skill(&root.join("skills").join("ponytail"), "ponytail");
+        write_skill(&root.join(".openclaw").join("skills").join("ponytail"), "ponytail");
+
+        let dirs = importable_skill_dirs(&root);
+        assert_eq!(dirs.len(), 1, "同名的只留一个");
+        assert!(
+            dirs[0].ends_with("skills/ponytail"),
+            "留非隐藏目录的那个 —— 适配版不是真的"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn skill_enabled_reads_the_meta_file() {

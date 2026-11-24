@@ -60,6 +60,17 @@ const visible = computed(() => {
 /** 已经导入过的 skill 名 */
 const installedNames = computed(() => new Set(current.value?.skills ?? []))
 
+/**
+ * 仓库里一共有多少个 skill。
+ *
+ * 列表上显示的就是这个数 —— 点进去看到的也是它，两个数得一样。
+ * 本地没拉过（拿不到总数）就拿已导入的数量兵底。
+ */
+const repoTotal = (repo: GitRepo): number => repo.total || repo.skills.length
+
+/** 从这个仓库已经导入了多少个 */
+const installedCount = (repo: GitRepo): number => repo.skills.length
+
 /** 重新读一遍仓库列表 */
 const loadRepos = async (): Promise<void> => {
   reposLoading.value = true
@@ -144,6 +155,9 @@ const doImport = async (): Promise<void> => {
 }
 
 // 打开时读一次仓库列表
+//
+// `immediate: true` —— 弹窗一挂载就拉，免得「以打开状态挂载」时列表是空的
+// （其它选择弹窗也都是这么做的）。
 watch(
   () => props.show,
   (open) => {
@@ -152,6 +166,7 @@ watch(
       void loadRepos()
     }
   },
+  { immediate: true },
 )
 </script>
 
@@ -187,7 +202,10 @@ watch(
               <EllipsisText class="repo-name" :text="repo.sourceUrl" />
               <span class="repo-meta">
                 <span v-if="repo.sourceRef" class="repo-ref">{{ repo.sourceRef }}</span>
-                已导入 {{ repo.skills.length }} 个
+                <span>{{ repoTotal(repo) }} 个 skill</span>
+                <span v-if="installedCount(repo)" class="repo-installed">
+                  已导入 {{ installedCount(repo) }}
+                </span>
               </span>
             </span>
           </button>
@@ -230,7 +248,13 @@ watch(
               aria-label="全选"
               @update:checked="toggleAll"
             />
-            <span class="list-title">{{ visible.length }} 个 skill</span>
+            <span class="list-title">
+              {{
+                visible.length === discovered.length
+                  ? `${discovered.length} 个 skill`
+                  : `${visible.length} / ${discovered.length} 个 skill`
+              }}
+            </span>
           </div>
           <label v-for="item in visible" :key="item.path" class="skill-item">
             <NCheckbox
@@ -333,6 +357,11 @@ watch(
   background: var(--c-surface-sunken);
   color: var(--c-text-3);
   font-family: var(--font-mono);
+}
+
+/* 「已导入 N」—— 跟在总数后面，次要信息 */
+.repo-installed {
+  color: var(--c-text-4);
 }
 
 .empty-hint {
