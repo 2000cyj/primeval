@@ -44,10 +44,11 @@ const mountModal = async (selected: string[] = []) => {
         />
       </NMessageProvider>
     `,
-    data: () => ({ selected, picked: [] as string[] }),
+    data: () => ({ selected, picked: [] as string[], emits: 0 }),
     methods: {
       onSelect(value: string[]) {
         ;(this as unknown as { picked: string[] }).picked = value
+        ;(this as unknown as { emits: number }).emits += 1
       },
       onClose() {},
     },
@@ -73,6 +74,9 @@ describe('Skill 选择弹窗', () => {
 
   const picked = (wrapper: { vm: unknown }): string[] => (wrapper.vm as { picked: string[] }).picked
 
+  /** 发出过几次 update:selected */
+  const emits = (wrapper: { vm: unknown }): number => (wrapper.vm as { emits: number }).emits
+
   it('停用的 skill 置灰', async () => {
     listSkillsMock.mockResolvedValue([skill('alpha', true), skill('beta', false)])
     await mountModal()
@@ -93,7 +97,7 @@ describe('Skill 选择弹窗', () => {
     expect(picked(wrapper)).toEqual([])
   })
 
-  it('已经选中的停用 skill 也置灰，但还能取消', async () => {
+  it('已经选中的停用 skill 也置灰，而且不能操作', async () => {
     listSkillsMock.mockResolvedValue([skill('alpha', true), skill('beta', false)])
     const wrapper = await mountModal(['skills/beta'])
 
@@ -102,10 +106,11 @@ describe('Skill 选择弹窗', () => {
     // 但勾还在 —— 它确实绑着
     expect(optionOf('beta')?.querySelector('.skill-check.on')).toBeTruthy()
 
-    // 能取消 —— 不然就再也解绑不了了
+    // 点不动 —— 停用的就是不能操作，要改绑定先把它启用了
     optionOf('beta')?.click()
     await flushPromises()
-    expect(picked(wrapper)).toEqual([])
+    expect(emits(wrapper)).toBe(0)
+    expect(optionOf('beta')?.getAttribute('aria-disabled')).toBe('true')
   })
 
   it('全选不带停用的', async () => {

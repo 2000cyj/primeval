@@ -290,6 +290,16 @@ pub fn exposed_server_ids() -> Vec<String> {
 ///
 /// 不引第三方 HTTP 库 —— 这点需求不值得多一个依赖。
 fn admin_post(endpoint: &Endpoint, path: &str, timeout: Duration) -> Option<String> {
+    admin_request(endpoint, "POST", path, timeout)
+}
+
+/// 跟 admin 接口说话（GET / POST 都行）。
+fn admin_request(
+    endpoint: &Endpoint,
+    method: &str,
+    path: &str,
+    timeout: Duration,
+) -> Option<String> {
     use std::net::SocketAddr;
     let addr = SocketAddr::from(([127, 0, 0, 1], endpoint.port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, timeout) else {
@@ -298,7 +308,7 @@ fn admin_post(endpoint: &Endpoint, path: &str, timeout: Duration) -> Option<Stri
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
     let mut request = String::new();
-    request.push_str(&format!("POST {path} HTTP/1.1\r\n"));
+    request.push_str(&format!("{method} {path} HTTP/1.1\r\n"));
     request.push_str(&format!("Host: 127.0.0.1:{}\r\n", endpoint.port));
     request.push_str(&format!("Authorization: Bearer {}\r\n", endpoint.token));
     request.push_str("Content-Length: 0\r\n");
@@ -362,11 +372,46 @@ pub struct ProbeResult {
     pub connected: usize,
     /// 连不上的说明
     pub failures: Vec<String>,
-    /// 停用的上游 id。
-    ///
-    /// 用户在 MCP 页把它关了 —— 这种不该写进项目的 mcp.json，
-    /// 写了 agent 也会去连一个连不上的上游。
-    pub disabled: Vec<String>,
+}
+
+/// 哪些上游是**停用**的。
+///
+/// 直接读 server 定义（`GET /admin/servers`）—— 定义里就有 `enabled`。
+///
+/// 不用探测来判断：探测是「连一下看通不通」，跟启用状态是两回事。
+/// 停用的上游压根不该被探测（探了也是白探）。
+pub fn disabled_server_ids(endpoint: &Endpoint, server_ids: &[String]) -> Vec<String> {
+    let Some(body) =
+        admin_request(endpoint, "GET", "/admin/servers", Duration::from_secs(10))
+    else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else {
+        return Vec::new();
+    };
+    // 返回的可能是数组，也可能是 { "servers": [...] }
+    let list = match &value {
+        serde_json::Value::Array(items) => items.clone(),
+        serde_json::Value::Object(map) => map
+            .get("servers")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    list.iter()
+        .filter_map(|item| {
+            let id = item.get("id").and_then(|v| v.as_str())?;
+            // 没写 enabled 就算启用着（跟 skill 一个口径）
+            let enabled = item.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            if enabled {
+                None
+            } else {
+                Some(id.to_string())
+            }
+        })
+        .filter(|id| server_ids.iter().any(|wanted| wanted == id))
+        .collect()
 }
 
 /// 让代理把绑定的上游连起来。
@@ -389,9 +434,10 @@ pub fn probe_servers(endpoint: &Endpoint, server_ids: &[String]) -> ProbeResult 
             .and_then(|v| v.get("state"))
             .and_then(|v| v.as_str())
             .unwrap_or("unknown");
-        // 停用的单独记 —— 它不是「连不上」，是用户主动关的。
+        // 停用的不在探测名单里（见 disabled_server_ids）——
+        // 真在这儿碰到，按「连不上」记就行。
         if state == "disabled" {
-            result.disabled.push(id.clone());
+            result.failures.push(format!("{id}（已停用）"));
             continue;
         }
         let tool_count = value

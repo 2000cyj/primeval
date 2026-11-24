@@ -658,24 +658,30 @@ pub fn land_with(
         if let Some(config) = runtime.mcp_config_file(cwd) {
             match mcp::ensure_running() {
                 Ok(endpoint) => {
+                    // 停用的上游先挑出来 —— 相当于是删除：不管它，
+                    // 也不写进项目的 mcp.json。
+                    //
+                    // 启用状态直接从 server 定义读（定义里就有 enabled），
+                    // 不靠探测猜 —— 探测是「连一下看通不通」，
+                    // 跟启用状态是两回事，而且停用的不该被探测。
+                    let disabled = mcp::disabled_server_ids(&endpoint, &server_ids);
+                    for id in &disabled {
+                        eprintln!("提示：MCP {id} 已停用 —— 不带进项目。");
+                    }
+                    // 只探测启用着的
+                    let active_ids: Vec<String> = server_ids
+                        .iter()
+                        .filter(|id| !disabled.contains(id))
+                        .cloned()
+                        .collect();
                     // 上游是惰性连接的：不主动连，agent 拿到的工具清单是空的
-                    let probe = mcp::probe_servers(&endpoint, &server_ids);
+                    let probe = mcp::probe_servers(&endpoint, &active_ids);
                     if probe.connected > 0 {
                         println!("MCP 已连接 {} 个上游。", probe.connected);
                     }
                     for failure in probe.failures {
                         eprintln!("提示：MCP {failure} —— 这个上游这次可能用不了。");
                     }
-                    // 停用的上游不写进 mcp.json ——
-                    // 用户在 MCP 页关了它，就是不想让 agent 用。
-                    for id in &probe.disabled {
-                        eprintln!("提示：MCP {id} 已停用 —— 不带进项目。");
-                    }
-                    let active_ids: Vec<String> = server_ids
-                        .iter()
-                        .filter(|id| !probe.disabled.contains(id))
-                        .cloned()
-                        .collect();
                     // 每个上游一条配置，不合成一条 ——
                     // 这样在运行时的 MCP 列表里能一眼看到绑了哪几个。
                     let entries: Vec<(String, serde_json::Value)> = active_ids

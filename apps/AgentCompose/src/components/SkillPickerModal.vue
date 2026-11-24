@@ -67,9 +67,11 @@ const isDisabled = (ref: string): boolean =>
   skills.value.find((skill) => skill.relativePath === ref)?.enabled === false
 
 const toggle = (ref: string) => {
-  // 停用的不让新选 —— 用户在 skills 页把它关了，就是不想让 agent 用它。
-  // 但已经选中的还能取消 —— 不然就再也解绑不了了。
-  if (isDisabled(ref) && !isSelected(ref)) return
+  // 停用的**一律不能操作** —— 用户在 skills 页把它关了，
+  // 就是不想让 agent 用它。置灰了还让勾，就是白置灰。
+  //
+  // 连已选中的也不能取消 —— 要改绑定先把 skill 启用了再说。
+  if (isDisabled(ref)) return
   const next = isSelected(ref)
     ? props.selected.filter((item) => item !== ref)
     : [...props.selected, ref]
@@ -118,7 +120,9 @@ watch(
     <header class="modal-head">
       <div class="modal-head-text">
         <h2 class="modal-title">选择 skills</h2>
-        <p class="modal-sub">为这个智能体勾选它可以调用的能力。</p>
+        <p class="modal-sub">
+          为这个智能体勾选它可以调用的能力。已停用的置灰不能选 —— 先去 skills 页启用。
+        </p>
       </div>
       <NButton quaternary circle size="tiny" aria-label="关闭" @click="emit('close')">
         <template #icon>
@@ -264,6 +268,7 @@ watch(
 /* 停用的 skill：置灰，不让新选 */
 .skill-option.disabled {
   opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .skill-option.disabled:hover {

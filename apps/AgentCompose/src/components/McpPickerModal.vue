@@ -63,9 +63,11 @@ const isDisabled = (id: string): boolean =>
   servers.value.find((server) => server.id === id)?.enabled === false
 
 const toggle = (id: string) => {
-  // 停用的不让新选 —— 用户在 MCP 页把它关了，就是不想让 agent 用它。
-  // 但已经选中的还能取消 —— 不然就再也解绑不了了。
-  if (isDisabled(id) && !isSelected(id)) return
+  // 停用的**一律不能操作** —— 用户在 MCP 页把它关了，
+  // 就是不想让 agent 用它。置灰了还让勾，就是白置灰。
+  //
+  // 连已选中的也不能取消 —— 要改绑定先把 server 启用了再说。
+  if (isDisabled(id)) return
   const ref = mcpServerRef(id)
   const next = isSelected(id)
     ? props.selected.filter((item) => item !== ref)
@@ -117,7 +119,9 @@ watch(
     <header class="modal-head">
       <div class="modal-head-text">
         <h2 class="modal-title">选择 MCP</h2>
-        <p class="modal-sub">为这个智能体勾选它可以连的上游 MCP server。</p>
+        <p class="modal-sub">
+          为这个智能体勾选它可以连的上游 MCP server。已停用的置灰不能选 —— 先去 MCP 页启用。
+        </p>
       </div>
       <NButton quaternary circle size="tiny" aria-label="关闭" @click="emit('close')">
         <template #icon>
@@ -261,6 +265,7 @@ watch(
 /* 停用的 server：置灰，不让新选 */
 .mcp-option.disabled {
   opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .mcp-option.disabled:hover {
