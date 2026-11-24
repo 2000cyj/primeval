@@ -421,9 +421,12 @@ pub fn skills_import_git(
             }
             // 已存在同名 —— 覆盖它（用户明确要从这个源导入）
             Err(error) if error.contains("已存在同名 skill") => {
+                // 用户当初把它停了 —— 导回来还应该是停着的。
+                // 不记着的话，重新导入一次就把它悄悄启用了。
+                let was_disabled = skills::skill_disabled_by_name(paths, &name);
                 let target = paths
-            .skills_root()
-            .join(skills::sanitize_skill_name_public(&name));
+                    .skills_root()
+                    .join(skills::sanitize_skill_name_public(&name));
                 let _ = std::fs::remove_dir_all(&target);
                 let files = skills::collect_skill_files_public(&dir)?;
                 match skills::write_skill_public(paths, &name, &description, "git", files) {
@@ -436,6 +439,10 @@ pub fn skills_import_git(
                                 parsed.reference.as_deref(),
                             )),
                         );
+                        if was_disabled {
+                            let _ = skills::set_skill_enabled_raw(paths, &name, false);
+                            info.enabled = false;
+                        }
                         info.refreshable = true;
                         out.push(info);
                     }

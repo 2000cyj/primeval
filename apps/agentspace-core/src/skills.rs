@@ -967,13 +967,45 @@ fn count_repo_skills(paths: &Paths, source_url: &str) -> usize {
 }
 
 /// 启用 / 停用一个 skill。
-pub fn skills_set_enabled(paths: &Paths, name: String, enabled: bool) -> Result<(), String> {    let dir = paths.skills_root().join(sanitize_skill_name(&name));
+///
+/// **绑了它的智能体版本 +1** —— 停用改变了智能体的实际能力，
+/// 启动脚本据此看得出「项目里那份已经过期了」。
+/// （跟删除、更新、改名一样 —— 那几个都做了这件事。）
+pub fn skills_set_enabled(paths: &Paths, name: String, enabled: bool) -> Result<(), String> {
+    let dir = paths.skills_root().join(sanitize_skill_name(&name));
     if !dir.is_dir() {
         return Ok(());
     }
-    let mut meta = read_meta(&dir);
+    write_skill_enabled(&dir, enabled)?;
+    crate::agent::bump_versions(paths, &[relative_skill_ref(&dir)], &[]);
+    Ok(())
+}
+
+/// 只写启用状态，不动智能体版本。
+///
+/// 重新导入一个 skill 时用 —— 用户当初把它停了，
+/// 导回来还应该是停着的（但版本不用动，导入本身会 bump）。
+pub fn set_skill_enabled_raw(paths: &Paths, name: &str, enabled: bool) -> Result<(), String> {
+    let dir = paths.skills_root().join(sanitize_skill_name(name));
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    write_skill_enabled(&dir, enabled)
+}
+
+/// 写 sidecar 里的启用状态。
+fn write_skill_enabled(dir: &Path, enabled: bool) -> Result<(), String> {
+    let mut meta = read_meta(dir);
     meta["enabled"] = json!(enabled);
-    write_meta(&dir, &meta)
+    write_meta(dir, &meta)
+}
+
+/// 这个 skill 是不是**明确**停用了。
+///
+/// 没有 sidecar（读不出来）算启用着 —— 跟 [`skill_enabled`] 一个口径。
+pub fn skill_disabled_by_name(paths: &Paths, name: &str) -> bool {
+    let dir = paths.skills_root().join(sanitize_skill_name(name));
+    !skill_enabled(&dir)
 }
 
 /// 列出Skill 仓库里的 skill。
@@ -2444,6 +2476,58 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn disabling_a_skill_bumps_the_agents_that_use_it() {
+        // 停用改变了智能体的实际能力 —— 绑了它的智能体版本得 +1，
+        // 启动脚本据此看得出「项目里那份已经过期了」。
+        //
+        // （跟删除、更新、改名一样 —— 那几个都做了这件事，就停用没做。）
+        let home = std::env::temp_dir().join(format!("agentspace-core-disable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let paths = Paths::new(&home);
+
+        // 一个绑了这个 skill 的智能体
+        let agent = crate::agent::CreatedAgent {
+            id: "a1".into(),
+            name: "知识助手".into(),
+            skills: vec!["skills/alpha".into()],
+            ..Default::default()
+        };
+        crate::agent::save(&paths, &agent).unwrap();
+        let before = crate::agent::list(&paths)[0].version;
+
+        // 造一个 skill
+        let dir = paths.skills_root().join("alpha");
+        write_skill(&dir, "alpha");
+
+        skills_set_enabled(&paths, "alpha".to_string(), false).unwrap();
+
+        let after = crate::agent::list(&paths)[0].version;
+        assert_eq!(after, before + 1, "停用 skill 要让绑它的智能体版本 +1");
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn skill_disabled_by_name_reads_the_sidecar() {
+        let home = std::env::temp_dir().join(format!("agentspace-core-dis-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let paths = Paths::new(&home);
+
+        // 没有 sidecar —— 算启用着
+        assert!(!skill_disabled_by_name(&paths, "alpha"));
+
+        let dir = paths.skills_root().join("alpha");
+        write_skill(&dir, "alpha");
+        assert!(!skill_disabled_by_name(&paths, "alpha"));
+
+        // 明确停用
+        write_skill_enabled(&dir, false).unwrap();
+        assert!(skill_disabled_by_name(&paths, "alpha"));
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
