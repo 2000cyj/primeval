@@ -341,6 +341,122 @@ describe('AgentsView', () => {
     expect(agentScan.value.find((item) => item.command === 'claude')?.latestVersion).toBe('2.1.319')
   })
 
+  it('两次扫描挤在一起时，版本检查不能被吞掉（这条是「没升级信息」的回归）', async () => {
+    // 真实故障：冷启动时 AgentsView 和顶栏几乎同时扫一遍，
+    // 第二轮的版本检查被 `if (checkingUpdates) return` 直接吞掉 ——
+    // 结果 pi 本地 1.5.2、registry 上 1.7.0，列表里一个字都不提。
+    //
+    // 去重要**合并**，不是丢弃。
+    const fresh = detected.map((item) => ({ ...item, latestVersion: null }))
+    let checkCalls = 0
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'agents_scan') return Promise.resolve(fresh)
+      if (command === 'agents_check_updates') {
+        checkCalls += 1
+        // 第一次故意慢一点 —— 让两次扫描真的挤在一起
+        return new Promise((resolve) =>
+          setTimeout(() => resolve([{ command: 'claude', latestVersion: '2.1.319' }]), 20),
+        )
+      }
+      return Promise.resolve(null)
+    })
+
+    await mountView()
+    // 不等第一次跑完，直接再来一次
+    await scanAgents()
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    await flushPromises()
+
+    // 两次都被查了（合并 + 补跑），而不是第二次被吞
+    expect(checkCalls).toBeGreaterThanOrEqual(2)
+    const { agentScan } = await import('@/api/agents')
+    expect(agentScan.value.find((item) => item.command === 'claude')?.latestVersion).toBe('2.1.319')
+  })
+
+  it('升到最新后清掉 latestVersion —— 不能同时显示「已升级」和「升级」', async () => {
+    // 真实故障：升完之后 registry 的最新版本 = 本地版本，
+    // isNewer 判定不通过 —— 但**旧值没清**，
+    // 界面同时显示「1.5.2 已升级」和「升级」按钮，点下去什么都不发生。
+    const installed = [
+      {
+        ...detected[0]!,
+        command: 'pi',
+        name: 'Pi',
+        version: '1.7.0',
+        installed: true,
+        package: '@earendil-works/pi-coding-agent',
+        latestVersion: '1.7.0',
+      },
+    ]
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'agents_scan') return Promise.resolve(installed)
+      if (command === 'agents_check_updates') {
+        // registry 上也已经是 1.7.0 了 —— 没有更新
+        return Promise.resolve([{ command: 'pi', latestVersion: '1.7.0' }])
+      }
+      return Promise.resolve(null)
+    })
+
+    await mountView()
+    await flushPromises()
+
+    const { agentScan } = await import('@/api/agents')
+    expect(agentScan.value.find((item) => item.command === 'pi')?.latestVersion).toBeNull()
+  })
+
+  it('有历史「已升级」记录时，「有新版本」也得显示（这条是 Pi 那行的回归）', async () => {
+    // 真实数据：Pi 本地 1.5.2，registry 上 1.7.0，
+    // 而且 cli-ops.json 里有条 11 月 11 日的「Pi 已升级到 1.5.2」。
+    //
+    // 改之前是 v-if / v-else-if 二选一 —— 「已升级」把「有新版本 1.7.0」
+    // 盖掉了，看着像「没查到更新」，其实查到了。
+    const notifications = useNotifications()
+    notifications.clear()
+
+    // 造一条**很久以前**的升级记录：
+    // 先把时钟拨到 20 天前，记完之后再拨回来。
+    const realNow = Date.now
+    const TWENTY_DAYS = 20 * 24 * 60 * 60 * 1000
+    vi.spyOn(Date, 'now').mockReturnValue(realNow() - TWENTY_DAYS)
+    const oldId = notifications.start('正在升级 Pi 到 1.5.2', '', 'pi', {
+      op: 'upgrade',
+      name: 'Pi',
+      target: '1.5.2',
+    })
+    notifications.finish(oldId, 'success', { title: 'Pi 已升级到 1.5.2' })
+    vi.spyOn(Date, 'now').mockImplementation(realNow)
+
+    const fresh = [
+      {
+        ...detected[0]!,
+        command: 'pi',
+        name: 'Pi',
+        version: '1.5.2',
+        installed: true,
+        package: '@earendil-works/pi-coding-agent',
+        latestVersion: null,
+      },
+    ]
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'agents_scan') return Promise.resolve(fresh)
+      if (command === 'agents_check_updates') {
+        return Promise.resolve([{ command: 'pi', latestVersion: '1.7.0' }])
+      }
+      return Promise.resolve(null)
+    })
+
+    const wrapper = await mountView()
+    await flushPromises()
+
+    const text = wrapper.text()
+    // 新版本得显示出来
+    expect(text).toContain('有新版本')
+    expect(text).toContain('1.7.0')
+    // 而且 20 天前的「已升级」不该再挂着
+    expect(text).not.toContain('已升级')
+  })
+
   it('探测失败时展示真实原因，不展示假数据', async () => {
     invokeMock.mockImplementation((command: string) =>
       command === 'agents_scan'

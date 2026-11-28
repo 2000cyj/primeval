@@ -251,8 +251,36 @@ const isNewer = (latest: string, current: string): boolean => {
  *
  * 升级期间不查：升级完自然会重新扫一遍，那时再查才有意义。
  */
+/** 正在查的那一轮 —— 并发调用要**合并**，不是丢弃 */
+let inflight: Promise<void> | null = null
+/** 查的期间又有人来了 —— 结束后得再查一次 */
+let rerunRequested = false
+
 const loadUpdates = async (): Promise<void> => {
-  if (checkingUpdates.value) return
+  // 已经有一轮在跑：记一笔，等它跑完**再查一轮**。
+  //
+  // 不能像以前那样直接 return —— 那样这一轮就永远丢了。
+  // 实测踩过：冷启动时 AgentsView 和顶栏几乎同时扫一遍，
+  // 第二轮的检查被吞掉，结果 pi 本地 1.5.2、registry 上 1.7.0，
+  // 列表里却一个字都不提。
+  if (inflight) {
+    rerunRequested = true
+    return inflight
+  }
+
+  inflight = (async () => {
+    do {
+      rerunRequested = false
+      await runUpdateCheck()
+    } while (rerunRequested)
+  })().finally(() => {
+    inflight = null
+  })
+  return inflight
+}
+
+/** 真跑一轮检查 */
+const runUpdateCheck = async (): Promise<void> => {
   // 有操作在跑就不查：装完 / 升完自然会重新扫一遍，那时再查才有意义。
   if (hasRunningOp()) return
   // 只查本地确实装上、且是 npm 分发的
@@ -270,7 +298,14 @@ const loadUpdates = async (): Promise<void> => {
       // 取的是当前扫描结果 —— 扫描期间又刷了一次的话，
       // 结果落到最新那批对象上，而不是被换掉的那批
       const agent = agentScan.value.find((entry) => entry.command === item.command)
-      if (!agent || !item.latestVersion) continue
+      if (!agent) continue
+      // 先清掉旧的。
+      //
+      // 升到最新之后，registry 返回的最新版本 = 本地版本，
+      // 下面那个 isNewer 判定不通过。**不清的话旧值就留着** ——
+      // 界面会同时显示「已升级」和「升级」按钮，点下去什么都不发生。
+      agent.latestVersion = null
+      if (!item.latestVersion) continue
       // 本地版本更高就不提示（预发布通道领先的情况）。
       if (!agent.version || isNewer(item.latestVersion, agent.version)) {
         agent.latestVersion = item.latestVersion

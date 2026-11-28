@@ -335,7 +335,18 @@ const toggleInstalls = async (agent: AgentInfo) => {
                       升级
                     </NButton>
                   </div>
-                  <!-- 操作结果：真相在顶栏通知里，这里只展示 -->
+                  <!--
+                    操作结果 + 新版本 —— **两个都要显示**。
+
+                    以前是 `v-if / v-else-if` 二选一：只要有历史操作记录
+                    （cli-ops.json 里的「已升级」，重启也不会没），
+                    就把「有新版本 x.y.z」盖掉了 ——
+                    看着像「没查到更新」，其实查到了。
+
+                    两个说的是不同的事：
+                    - 「已升级」= 上一次操作的结果（历史）
+                    - 「有新版本」= 现在 registry 上确实比本地新
+                  -->
                   <span
                     v-if="statusText(agent.command)"
                     class="cell-upgrade-state"
@@ -351,7 +362,7 @@ const toggleInstalls = async (agent: AgentInfo) => {
                       <span class="tip-text">{{ failureReason(agent.command) }}</span>
                     </NTooltip>
                   </span>
-                  <span v-else-if="agent.latestVersion" class="cell-new">
+                  <span v-if="agent.latestVersion" class="cell-new">
                     有新版本 <span class="cell-mono tnum">{{ agent.latestVersion }}</span>
                   </span>
                   <!-- 跑不起来的真实原因：不铺在列表里，鼠标移上去才看 -->

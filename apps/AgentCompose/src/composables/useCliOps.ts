@@ -134,9 +134,31 @@ export const useCliOps = () => {
    * 卸载成功不在列表里说：那一行已经回到初始样子（变成「安装」按钮了），
    * 再写一句「已卸载」是多余的。
    */
+  /**
+   * 操作结果的展示时限（毫秒）。
+   *
+   * 过了这个时间就不再在列表里挂着 —— 那是历史，不是现状。
+   *
+   * 踩过的坑：`~/.agent-compose/cli-ops.json` 是持久化的，
+   * 11 月 11 日那条「Pi 已升级到 1.5.2」一直显示到月底，
+   * 还把「有新版本 1.7.0」盖掉了（当时两行是 v-if / v-else-if）。
+   * 列表要回答的是「现在什么情况」，不是「历史上发生过什么」。
+   *
+   * 24 小时足够：刚做完操作的人看得到结果，第二天就清静了。
+   */
+  const OP_STATUS_TTL_MS = 24 * 60 * 60 * 1000
+
+  /** 这条记录还算不算「刚刚发生的事」 */
+  const isRecent = (notice: { updatedAt?: number }): boolean => {
+    if (!notice.updatedAt) return false
+    return Date.now() - notice.updatedAt < OP_STATUS_TTL_MS
+  }
+
   const statusText = (command: string): string => {
     const notice = opOf(command)
     if (!notice || notice.status === 'running') return ''
+    // 陈年旧事不在列表里挂着 —— 见 OP_STATUS_TTL_MS
+    if (!isRecent(notice)) return ''
     const label = OP_LABEL[notice.op ?? 'upgrade']
     if (notice.status === 'success') {
       return notice.op === 'uninstall' ? '' : `已${label}`
