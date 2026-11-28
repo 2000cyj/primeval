@@ -102,7 +102,18 @@ const totalMb = computed(() => {
   return (progress.total / 1024 / 1024).toFixed(1)
 })
 
-/** 断开下载进度监听 —— 别在组件销毁之后还收事件。 */
+/**
+ * 断开下载进度监听。
+ *
+ * **只有 `startUpdate` 自己该调**。
+ *
+ * 曾经这个被当成「组件卸载时清理」的钩子用 —— `HelpModal` 在关闭时调它。
+ * 结果是：从帮助中心点「更新」→ 下载中把弹窗关掉 → 监听被取消，
+ * 但后端还在下 —— 进度事件没人收，**界面永远停在 0%**，
+ * 过一会儿安装器突然弹出来。
+ *
+ * 监听的生命周期应该跟着**下载**走，不是跟着某个组件走。
+ */
 const cleanupProgress = (): void => {
   unlistenProgress?.()
   unlistenProgress = undefined
@@ -231,7 +242,6 @@ export const useAppUpdate = () => ({
   checkLatestVersion,
   startUpdate,
   openReleaseNotes,
-  cleanupProgress,
   loadCurrentVersion,
   resetUpdateState,
 })

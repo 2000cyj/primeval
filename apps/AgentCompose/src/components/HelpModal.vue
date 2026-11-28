@@ -114,7 +114,6 @@ const {
   checkLatestVersion,
   startUpdate,
   openReleaseNotes,
-  cleanupProgress,
   loadCurrentVersion,
 } = useAppUpdate()
 
@@ -132,7 +131,15 @@ const message = (() => {
   }
 })()
 
-onBeforeUnmount(cleanupProgress)
+onBeforeUnmount(() => {
+  // 注意：**不要**在这里取消下载进度监听。
+  //
+  // 那个监听的生命周期跟着「下载」走，不是跟着弹窗走 ——
+  // 下载中把帮助中心关掉，后端还在下，进度照样得记着，
+  // 不然后端下完了界面还是 0%，安装器突然就弹出来。
+  //
+  // 监听由 `startUpdate` 自己建、自己收（见 `useAppUpdate`）。
+})
 
 // 打开时清掉上次的搜索 —— 免得带着旧词进来看到空结果
 watch(
@@ -143,8 +150,8 @@ watch(
       // 版本号：先问后端（准），问不到就用编译期常量
       void loadCurrentVersion()
     } else {
-      // 弹窗关了就不收下载进度事件
-      cleanupProgress()
+      // 弹窗关了只清错误提示 —— **不碰下载进度监听**，
+      // 它跟着下载走，下载中关掉弹窗后还得继续记进度。
       checkError.value = ''
     }
   },

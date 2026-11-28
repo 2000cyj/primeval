@@ -72,10 +72,22 @@ pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> 
 
     let progress_handle = app.clone();
     let mut downloaded: u64 = 0;
+    let mut chunks: u64 = 0;
     let bytes = update
         .download(
             move |chunk_len, content_len| {
                 downloaded = downloaded.saturating_add(chunk_len as u64);
+                chunks += 1;
+                // 头几个 chunk 和每 5MB 打一行。
+                //
+                // 为什么要打：进度条不动的时候，光看前端分不清是
+                // 「回调没被调」还是「事件没送到」。后端日志能一刀切开。
+                if chunks <= 3 || downloaded % (5 * 1024 * 1024) < chunk_len as u64 {
+                    eprintln!(
+                        "[update] 下载进度：{} / {:?} bytes（chunk #{chunks}）",
+                        downloaded, content_len
+                    );
+                }
                 let _ = progress_handle.emit(
                     "update-download-progress",
                     UpdateDownloadProgress {
@@ -88,6 +100,8 @@ pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> 
         )
         .await
         .map_err(|e| format!("下载更新失败：{e}"))?;
+
+    eprintln!("[update] 下载完了：{} bytes，共 {chunks} 个 chunk", bytes.len());
 
     // Windows 上 install() 会启动安装器并直接退出当前进程；
     // 其它平台 install() 返回后由调用方重启。
