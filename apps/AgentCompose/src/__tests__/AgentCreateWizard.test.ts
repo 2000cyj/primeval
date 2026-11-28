@@ -147,6 +147,30 @@ describe('新建智能体向导', () => {
     expect(wrapper.findAll('.harness-item')[0]!.find('.harness-tag').exists()).toBe(false)
   })
 
+  it('工具类（agent-browser）不出现在运行时下拉里', async () => {
+    // agent-browser 是工具（被浏览器页调用），不是智能体运行时 → 不该出现
+    const withTool = [
+      piAgent,
+      {
+        ...piAgent,
+        id: 'agent-browser',
+        name: 'Agent Browser',
+        command: 'agent-browser',
+        kind: 'tool',
+      },
+    ]
+    invokeMock.mockImplementation((command: string, _payload?: unknown) => {
+      if (command === 'agents_scan') return Promise.resolve(withTool)
+      return Promise.resolve(null)
+    })
+    const wrapper = await mountWizard()
+
+    expect(wrapper.text()).not.toContain('Agent Browser')
+    // 只剩 Pi 一个可选项
+    expect(wrapper.findAll('.harness-item')).toHaveLength(1)
+    expect(wrapper.findAll('.harness-item')[0]!.text()).toContain('Pi')
+  })
+
   it('探测中显示 loading', async () => {
     // 探测不返回 → 一直 loading
     invokeMock.mockImplementation((command: string, _payload?: unknown) => {

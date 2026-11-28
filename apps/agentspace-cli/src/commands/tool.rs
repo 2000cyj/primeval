@@ -142,20 +142,33 @@ fn list(paths: &Paths, args: ListArgs) -> u8 {
         println!("本机还没装任何 CLI。");
         return 0;
     }
-    let rows: Vec<Vec<String>> = filtered
-        .iter()
-        .map(|item| {
-            vec![
-                item.command.clone(),
-                item.name.clone(),
-                if item.installed { "已装".into() } else { "未装".into() },
-                item.version.clone().unwrap_or_else(|| "—".into()),
-                item.path.clone().unwrap_or_default(),
-            ]
-        })
-        .collect();
-    output::table(&["命令", "名称", "状态", "版本", "路径"], &rows);
+    let rows: Vec<Vec<String>> = filtered.iter().map(|item| list_row(item)).collect();
+    output::table(&LIST_HEADERS, &rows);
     0
+}
+
+/// `tool list` 的表头。
+///
+/// **新列只能追加到末尾** —— 有脚本按列位置解析这个文本表格的输出
+/// （`awk '{print $2}'` 之类），在中间插列会让那些脚本整体错位。
+/// 所以「类型」这一列排在「路径」后面，不插在中间。
+const LIST_HEADERS: [&str; 6] = ["命令", "名称", "状态", "版本", "路径", "类型"];
+
+/// 一行数据 —— 列顺序与 `LIST_HEADERS` 一致。
+fn list_row(item: &toolbox::AgentInfo) -> Vec<String> {
+    vec![
+        item.command.clone(),
+        item.name.clone(),
+        if item.installed { "已装".into() } else { "未装".into() },
+        item.version.clone().unwrap_or_else(|| "—".into()),
+        item.path.clone().unwrap_or_default(),
+        // 类型：运行时（能当智能体引擎）/ 工具（被别的功能调用）
+        if item.kind == toolbox::ToolKind::Tool {
+            "工具".into()
+        } else {
+            "运行时".into()
+        },
+    ]
 }
 
 fn get(paths: &Paths, args: GetArgs) -> u8 {
@@ -356,5 +369,58 @@ fn uninstall(paths: &Paths, args: UninstallArgs) -> u8 {
             eprintln!("卸载失败：{error}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agentspace_core::toolbox::{AgentInfo, ToolKind};
+
+    /// 造一条扫描结果。
+    fn agent_info(kind: ToolKind) -> AgentInfo {
+        AgentInfo {
+            id: "claude".into(),
+            name: "Claude Code".into(),
+            command: "claude".into(),
+            kind,
+            installed: true,
+            version: Some("1.0.0".into()),
+            path: Some("/usr/bin/claude".into()),
+            error: None,
+            installs: Vec::new(),
+            package: None,
+            source: "npm".into(),
+            latest_version: None,
+        }
+    }
+
+    /// 新列只能追加到末尾 —— 按列位置解析 `tool list` 输出的脚本会错位。
+    #[test]
+    fn kind_column_is_the_last_one() {
+        assert_eq!(
+            LIST_HEADERS,
+            ["命令", "名称", "状态", "版本", "路径", "类型"]
+        );
+    }
+
+    /// 数据行的列顺序跟表头一致。
+    #[test]
+    fn row_columns_follow_the_headers() {
+        let row = list_row(&agent_info(ToolKind::Runtime));
+        assert_eq!(row.len(), LIST_HEADERS.len());
+        assert_eq!(row[0], "claude");
+        assert_eq!(row[1], "Claude Code");
+        assert_eq!(row[2], "已装");
+        assert_eq!(row[3], "1.0.0");
+        assert_eq!(row[4], "/usr/bin/claude");
+        assert_eq!(row[5], "运行时");
+    }
+
+    /// 工具类在「类型」列里写「工具」。
+    #[test]
+    fn tools_are_marked_as_tools() {
+        let row = list_row(&agent_info(ToolKind::Tool));
+        assert_eq!(row[5], "工具");
     }
 }

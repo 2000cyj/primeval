@@ -25,6 +25,14 @@ export interface AgentInstall {
   isPathDefault: boolean
 }
 
+/**
+ * 工具箱条目的类别。
+ *
+ * - runtime：能被智能体当运行时跑起来（claude / codex / pi …）。
+ * - tool：被别的功能调用（浏览器页驱动的 agent-browser），本身不是运行时。
+ */
+export type AgentKind = 'runtime' | 'tool'
+
 /** 探测到的一个 CLI agent */
 export interface AgentInfo {
   /** 稳定标识（命令名） */
@@ -33,6 +41,8 @@ export interface AgentInfo {
   name: string
   /** 命令名（终端里敲的那个） */
   command: string
+  /** 类别：runtime（运行时）/ tool（工具，不是运行时） */
+  kind: AgentKind
   /** 是否检测到 */
   installed: boolean
   /** 版本号；装了但跑不起来时为空 */
@@ -275,6 +285,9 @@ const loadUpdates = async (): Promise<void> => {
 
 /**
  * 探测本机已安装的 CLI agents。
+ *
+ * 返回的是**运行时 + 工具**两类（靠 `kind` 分开）：工具箱页面两类都要显示，
+ * 只想拿运行时的调用方自己按 `kind` 过滤。
  *
  * 结果、进行中状态、错误原因都放在模块级 ——
  * 侧边栏的计数、工具箱页面的列表、顶栏的刷新按钮，

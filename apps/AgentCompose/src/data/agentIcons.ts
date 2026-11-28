@@ -14,7 +14,11 @@
  *
  * 注意：部分图标使用 `fill="currentColor"`，作为 <img> 渲染时呈黑色；
  * 放在浅色底的图标块里显示正常。
+ *
+ * 例外：`agent-browser.svg` 不是 cc-switch 的图标 —— 它没有自己的 logo，
+ * 用的是 lucide 的 Globe（ISC），见那个文件里的说明。
  */
+import agentBrowser from '@/assets/agent-icons/agent-browser.svg'
 import antigravity from '@/assets/agent-icons/antigravity.svg'
 import claude from '@/assets/agent-icons/claude.svg'
 import claw from '@/assets/agent-icons/claw.svg'
@@ -31,6 +35,7 @@ import omp from '@/assets/agent-icons/omp.svg'
 import pi from '@/assets/agent-icons/pi.svg'
 
 export const agentIcons = {
+  agentBrowser,
   antigravity,
   claude,
   claw,
@@ -70,6 +75,8 @@ export const agentIconOf = (command: string): string => {
     dsh: agentIcons.deepseek,
     agy: agentIcons.antigravity,
     copilot: agentIcons.githubcopilot,
+    // 工具类：没有厂商 logo，用中性图标
+    'agent-browser': agentIcons.agentBrowser,
   }
   return map[command] ?? agentIcons.openai
 }
@@ -96,6 +103,8 @@ export const agentIconBgOf = (command: string): string => {
     dsh: '#EBF3FE', // blue-500/10
     agy: '#E7F6FD', // sky-500/10
     copilot: '#F0F1F3', // slate-500/10
+    // 工具类：agent-browser 没有厂商色，用中性底
+    'agent-browser': '#F0F1F3', // slate-500/10
   }
   return map[command] ?? '#F1F5F9'
 }

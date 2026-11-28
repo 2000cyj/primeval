@@ -133,8 +133,55 @@ describe('AgentsView', () => {
     expect(text).toContain('Claude Code')
     expect(text).toContain('2.1.311')
     expect(text).toContain('D:\nodejs\claude.cmd')
-    // 装的数量 / 总数
-    expect(wrapper.get('.table-count').text()).toBe('2 / 3')
+    // 装的数量 / 总数 —— 只数运行时（工具不在这口径里）
+    expect(wrapper.get('.table-count').text()).toBe('运行时 2 / 3')
+  })
+
+  it('工具类单独分组：agent-browser 不混进运行时', async () => {
+    const withTool = [
+      ...detected,
+      {
+        id: 'agent-browser',
+        name: 'Agent Browser',
+        command: 'agent-browser',
+        kind: 'tool',
+        installed: true,
+        version: '0.45.0',
+        path: 'D:\\nodejs\\agent-browser.cmd',
+        error: null,
+        installs: [
+          {
+            path: 'D:\\nodejs\\agent-browser.cmd',
+            version: '0.45.0',
+            runnable: true,
+            error: null,
+            source: 'npm',
+            isPathDefault: true,
+          },
+        ],
+        package: 'agent-browser',
+        source: 'npm',
+        latestVersion: null,
+      },
+    ]
+    invokeMock.mockImplementation((command: string) =>
+      command === 'agents_scan' ? Promise.resolve(withTool) : Promise.resolve(null),
+    )
+    const wrapper = await mountView()
+
+    // 两组：运行时 / 工具
+    const groups = wrapper.findAll('.agent-group')
+    expect(groups).toHaveLength(2)
+    expect(groups[0]!.text()).toContain('运行时')
+    expect(groups[1]!.text()).toContain('工具')
+
+    // 工具在工具组里，不在运行时组里
+    expect(groups[1]!.text()).toContain('Agent Browser')
+    expect(groups[0]!.text()).not.toContain('Agent Browser')
+    // 工具本身也看得见（能装能升）
+    expect(wrapper.text()).toContain('0.45.0')
+    // 表头的计数口径跟侧边栏徽标一致 —— 工具不算在内（不然是 3 / 4）
+    expect(wrapper.get('.table-count').text()).toBe('运行时 2 / 3')
   })
 
   it('未安装的显示为未安装，不伪造版本', async () => {

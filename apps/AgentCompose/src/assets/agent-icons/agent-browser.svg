@@ -1,0 +1,23 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <!--
+    agent-browser 的中性图标 —— 地球（Globe）。
+
+    形状取自 lucide 的 `globe`（ISC License，lucide-vue-next 自带）：
+    一个圆 + 两条经纬线。
+
+    为什么不用现成的品牌 logo：agent-browser 没有自己的图标，
+    拿别家（比如 OpenAI）的 logo 顶替只会误导人 —— 这里用中性图标。
+    描边用 currentColor，作为 <img> 渲染时呈黑色（与其他图标一致）。
+  -->
+  <circle cx="12" cy="12" r="10" />
+  <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+  <path d="M2 12h20" />
+</svg>

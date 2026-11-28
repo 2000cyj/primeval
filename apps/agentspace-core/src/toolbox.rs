@@ -17,7 +17,24 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-/// 支持探测的 CLI agent：`(命令名, 展示名)`。
+/// 清单里的东西分两类：**运行时**与**工具**。
+///
+/// - 运行时（runtime）：能被智能体当运行时跑起来 —— claude / codex / pi …。
+/// - 工具（tool）：本身跑不了智能体，是被别的功能调用的 —— 比如驱动
+///   内嵌浏览器的 `agent-browser`。
+///
+/// 这两类**混在同一份扫描结果里**返回（工具箱页面两类都要显示），
+/// 前端按 `kind` 分开处理：工具箱页面分组显示，新建智能体向导只认运行时。
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolKind {
+    /// AI 运行时：能被智能体当运行时跑起来。
+    Runtime,
+    /// 工具：被别的功能调用，本身不是运行时。
+    Tool,
+}
+
+/// 支持探测的 CLI agent（**运行时**）：`(命令名, 展示名)`。
 ///
 /// **完全对齐 cc-switch**（MIT）支持的工具列表 —— 不多不少：
 /// cc-switch 没有的这里也不该有，cc-switch 有的这里也得跟上。
@@ -38,6 +55,38 @@ const AGENT_SPECS: &[(&str, &str)] = &[
     ("copilot", "GitHub Copilot CLI"),
 ];
 
+/// 支持探测的 CLI **工具**（不是运行时）：`(命令名, 展示名)`。
+///
+/// 单独一张表 —— 这类东西不能当智能体的运行时（向导的下拉里不能出现），
+/// 但工具箱页面要显示（浏览器页靠它驱动）。
+const TOOL_SPECS: &[(&str, &str)] = &[
+    // vercel-labs 的浏览器自动化 CLI（Apache-2.0），npm 包名就是 `agent-browser`。
+    ("agent-browser", "Agent Browser"),
+];
+
+/// 全部要探测的条目（运行时 + 工具），带上类别。
+fn all_specs() -> Vec<(&'static str, &'static str, ToolKind)> {
+    let mut specs: Vec<_> = AGENT_SPECS
+        .iter()
+        .map(|(command, name)| (*command, *name, ToolKind::Runtime))
+        .collect();
+    specs.extend(
+        TOOL_SPECS
+            .iter()
+            .map(|(command, name)| (*command, *name, ToolKind::Tool)),
+    );
+    specs
+}
+
+/// 按命令名查展示名（运行时与工具都查）。
+fn spec_name(command: &str) -> Option<&'static str> {
+    AGENT_SPECS
+        .iter()
+        .chain(TOOL_SPECS.iter())
+        .find(|(cmd, _)| *cmd == command)
+        .map(|(_, name)| *name)
+}
+
 /// 单个 `--version` 的超时。
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -56,6 +105,7 @@ fn npm_package_for(command: &str) -> Option<&'static str> {
         "kimi" => Some("@moonshot-ai/kimi-code"),
         "dsh" => Some("@deepseek-ai/dsh"),
         "copilot" => Some("@github/copilot"),
+        "agent-browser" => Some("agent-browser"),
         _ => None,
     }
 }
@@ -158,6 +208,8 @@ pub struct AgentInfo {
     pub name: String,
     /// 命令名（终端里敲的那个）。
     pub command: String,
+    /// 类别：runtime（能被智能体当运行时跑）/ tool（被别的功能调用）。
+    pub kind: ToolKind,
     /// 是否检测到。
     pub installed: bool,
     /// 版本号；装了但跑不起来时为空。
@@ -573,6 +625,10 @@ fn probe_one_path(candidate: &Path) -> (Option<String>, bool, Option<String>) {
 /// 抄 cc-switch 的 `probe_path_default_version`：先探 PATH 解析到的那份，
 /// 只有它确实找不到才去兜底目录扫。全部候选都跑版本号是 cc-switch 的
 /// 「安装位置诊断」那一步的活，不该压在每次扫描上。
+///
+/// **只跑 `--version`，不带任何用户给的参数** —— Windows 上 `.cmd` 包装会走
+/// `cmd.exe /c`，带 URL（里面有 `&` `|`）会被 cmd 当成管道/命令分隔符。
+/// 探测阶段没有任何用户输入，所以这里天然安全。
 fn probe_command(paths: &Paths, command: &str) -> (Vec<AgentInstall>, Option<AgentInstall>) {
     let candidates = find_candidates(paths, command);
     let mut installs: Vec<AgentInstall> = Vec::new();
@@ -629,11 +685,11 @@ pub async fn toolbox_installations(paths: &Paths, command: String) -> Result<Vec
 pub async fn toolbox_scan(paths: &Paths) -> Result<Vec<AgentInfo>, String> {
     // 探测会跑外部进程，放到阻塞线程池，别卡住 UI。
     let agents = {
-        let specs: Vec<(&str, &str)> = AGENT_SPECS.to_vec();
+        let specs: Vec<(&str, &str, ToolKind)> = all_specs();
         std::thread::scope(|scope| {
             let handles: Vec<_> = specs
                 .iter()
-                .map(|(command, name)| scope.spawn(|| probe_one(paths, command, name)))
+                .map(|(command, name, kind)| scope.spawn(|| probe_one(paths, command, name, *kind)))
                 .collect();
             handles
                 .into_iter()
@@ -641,6 +697,7 @@ pub async fn toolbox_scan(paths: &Paths) -> Result<Vec<AgentInfo>, String> {
                     id: String::new(),
                     name: String::new(),
                     command: String::new(),
+                    kind: ToolKind::Runtime,
                     installed: false,
                     version: None,
                     path: None,
@@ -693,13 +750,14 @@ pub async fn toolbox_check_updates(
 }
 
 /// 探测单个命令并整理成 AgentInfo。
-fn probe_one(paths: &Paths, command: &str, name: &str) -> AgentInfo {
+fn probe_one(paths: &Paths, command: &str, name: &str, kind: ToolKind) -> AgentInfo {
     let (installs, primary) = probe_command(paths, command);
 
     AgentInfo {
         id: command.to_string(),
         name: name.to_string(),
         command: command.to_string(),
+        kind,
         installed: !installs.is_empty(),
         version: primary.as_ref().and_then(|item| item.version.clone()),
         path: primary.as_ref().map(|item| item.path.clone()),
@@ -1019,11 +1077,7 @@ pub fn toolbox_package_plan(
     op: String,
     version: Option<String>,
 ) -> Result<PackagePlan, String> {
-    let name = AGENT_SPECS
-        .iter()
-        .find(|(cmd, _)| *cmd == command)
-        .map(|(_, name)| *name)
-        .unwrap_or("该工具");
+    let name = spec_name(&command).unwrap_or("该工具");
     let version = version
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -1129,11 +1183,7 @@ pub async fn toolbox_install(
     command: String,
     version: Option<String>,
 ) -> Result<String, String> {
-    let name = AGENT_SPECS
-        .iter()
-        .find(|(cmd, _)| *cmd == command)
-        .map(|(_, name)| *name)
-        .unwrap_or("该工具");
+    let name = spec_name(&command).unwrap_or("该工具");
     let version = version
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -1168,11 +1218,7 @@ pub async fn toolbox_install(
 
 /// 执行升级：跑包管理器的全局安装。
 pub async fn toolbox_upgrade(paths: &Paths, command: String) -> Result<String, String> {
-    let name = AGENT_SPECS
-        .iter()
-        .find(|(cmd, _)| *cmd == command)
-        .map(|(_, name)| *name)
-        .unwrap_or("该工具");
+    let name = spec_name(&command).unwrap_or("该工具");
     let plan = upgrade_plan_for(paths, &command, name)?;
     run_package_command(&plan, "升级").await?;
 
@@ -1198,11 +1244,7 @@ pub async fn toolbox_upgrade(paths: &Paths, command: String) -> Result<String, S
 
 /// 卸载：把已装的那处卸掉。
 pub async fn toolbox_uninstall(paths: &Paths, command: String) -> Result<String, String> {
-    let name = AGENT_SPECS
-        .iter()
-        .find(|(cmd, _)| *cmd == command)
-        .map(|(_, name)| *name)
-        .unwrap_or("该工具");
+    let name = spec_name(&command).unwrap_or("该工具");
     let plan = uninstall_plan_for(paths, &command, name)?;
     run_package_command(&plan, "卸载").await?;
 
@@ -1295,6 +1337,24 @@ mod tests {
         assert!(candidates.contains(&dir.join("foo")));
     }
 
+    /// Windows 上 npm 装的包在 PATH 上是 `.cmd` 包装，真身在 node_modules 里
+    /// （agent-browser 就是这样：`D:\nodejs\agent-browser.cmd` → 真身是
+    /// `D:\nodejs\node_modules\agent-browser\bin\agent-browser-win32-x64.exe`）。
+    /// 探测必须认这个 `.cmd` —— 不认就漏掉了整个工具。
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_候选认_npm_的_cmd_包装() {
+        let dir = std::env::temp_dir().join("agent-compose-candidates-tool-cmd");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("agent-browser.cmd"), "@echo off\r\n").unwrap();
+
+        let candidates = executable_candidates(&dir, "agent-browser");
+        assert!(candidates.contains(&dir.join("agent-browser.cmd")));
+        // 无扩展名的那个（POSIX shim）被 .cmd 遮住 —— 同一处安装，不算两处
+        assert!(!candidates.contains(&dir.join("agent-browser")));
+    }
+
     /// nvm 这类「根目录下面每个版本一个子目录」的布局：版本目录必须展开，
     /// 否则只能看见根目录，看不见各个版本里装的东西（claude 就是这么漏的）。
     #[test]
@@ -1319,5 +1379,55 @@ mod tests {
 
     #[test]
     fn compares_versions() {
+    }
+
+    /// agent-browser 是工具（被浏览器页调用），不是运行时 ——
+    /// 但它走 npm 分发，所以装 / 升逻辑要接得上。
+    #[test]
+    fn agent_browser_是工具且能升级() {
+        let specs = all_specs();
+        let (_, name, kind) = specs
+            .iter()
+            .find(|(command, _, _)| *command == "agent-browser")
+            .expect("清单里必须有 agent-browser");
+        assert_eq!(*kind, ToolKind::Tool);
+        assert_eq!(*name, "Agent Browser");
+        assert_eq!(npm_package_for("agent-browser"), Some("agent-browser"));
+        assert_eq!(spec_name("agent-browser"), Some("Agent Browser"));
+    }
+
+    /// 工具表以外的条目全是运行时 —— 智能体只能选运行时。
+    #[test]
+    fn 只有工具表里的条目是_tool() {
+        for (command, _, kind) in all_specs() {
+            let expected = if TOOL_SPECS.iter().any(|(cmd, _)| *cmd == command) {
+                ToolKind::Tool
+            } else {
+                ToolKind::Runtime
+            };
+            assert_eq!(kind, expected, "{command} 的类别不对");
+        }
+    }
+
+    /// 类别要序列化成 camelCase 的 `kind`（前端按它区分运行时与工具）。
+    #[test]
+    fn kind_序列化成_camel_case() {
+        let info = AgentInfo {
+            id: "agent-browser".to_string(),
+            name: "Agent Browser".to_string(),
+            command: "agent-browser".to_string(),
+            kind: ToolKind::Tool,
+            installed: true,
+            version: Some("0.45.0".to_string()),
+            path: Some("D:\\nodejs\\agent-browser.cmd".to_string()),
+            error: None,
+            installs: Vec::new(),
+            package: Some("agent-browser".to_string()),
+            source: "npm".to_string(),
+            latest_version: None,
+        };
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["kind"], "tool");
+        assert_eq!(json["latestVersion"], serde_json::Value::Null);
     }
 }

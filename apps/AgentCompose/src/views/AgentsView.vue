@@ -47,8 +47,40 @@ const nextScan = computed(() => {
   return option?.label ?? '15 秒'
 })
 
-/** 检测到的 / 装好的数量 */
-const installedCount = computed(() => agents.value.filter((agent) => agent.installed).length)
+/**
+ * 运行时（不含工具）。
+ *
+ * 侧边栏徽标数的也是这一类 —— 工具箱表头得跟它一个口径，
+ * 不然同一份数据两处两个数。
+ */
+const runtimeAgents = computed(() => agents.value.filter((agent) => agent.kind !== 'tool'))
+/** 检测到的 / 装好的运行时数量 */
+const installedCount = computed(() => runtimeAgents.value.filter((agent) => agent.installed).length)
+
+/**
+ * 按类别分组：运行时 / 工具。
+ *
+ * 工具箱里两类东西混在一起会看不懂：运行时是给智能体当引擎的，
+ * 工具（如 agent-browser）是给别的功能调用的 —— 不是给智能体当运行时。
+ */
+const groups = computed(() => {
+  const runtime = runtimeAgents.value
+  const tool = agents.value.filter((agent) => agent.kind === 'tool')
+  return [
+    {
+      key: 'runtime',
+      label: '运行时',
+      hint: '能被智能体当引擎跑起来',
+      items: runtime,
+    },
+    {
+      key: 'tool',
+      label: '工具',
+      hint: '被其他功能调用，不是智能体运行时',
+      items: tool,
+    },
+  ].filter((group) => group.items.length > 0)
+})
 
 /** 待确认的包操作（安装 / 升级 / 卸载） */
 interface PendingOp {
@@ -203,156 +235,171 @@ const toggleInstalls = async (agent: AgentInfo) => {
       <section class="card table-card">
         <header class="table-head">
           <span class="table-title">本地 CLI</span>
-          <span class="table-count tnum">{{ installedCount }} / {{ agents.length }}</span>
+          <span class="table-count tnum"
+            >运行时 {{ installedCount }} / {{ runtimeAgents.length }}</span
+          >
           <span class="table-foot">下次检测：{{ nextScan }}后</span>
         </header>
 
         <p v-if="scanError" class="scan-error" role="alert">{{ scanError }}</p>
 
         <div class="agent-list">
-          <div v-for="agent in agents" :key="agent.id" class="agent-block">
-            <div class="agent-row agent-grid">
-              <div class="cell-agent">
-                <span class="cell-icon" :style="{ background: agentIconBgOf(agent.command) }">
-                  <img class="cell-icon-img" :src="agentIconOf(agent.command)" :alt="agent.name" />
-                </span>
-                <div class="cell-text">
-                  <span class="cell-title">{{ agent.name }}</span>
-                  <div class="cell-path-row">
-                    <NTooltip v-if="agent.path" placement="top" :delay="300">
-                      <template #trigger>
-                        <button
-                          class="cell-path mono"
-                          type="button"
-                          title="点击复制路径"
-                          @click="copyPath(agent.path)"
-                        >
-                          {{ agent.path }}
-                        </button>
-                      </template>
-                      <span class="tip-text">{{ agent.path }}</span>
-                    </NTooltip>
-                    <span v-else class="cell-path mono muted">未检测到</span>
-                    <button
-                      v-if="agent.installs.length > 1"
-                      class="cell-installs"
-                      type="button"
-                      :aria-expanded="expandedId === agent.id"
-                      @click="toggleInstalls(agent)"
-                    >
-                      另有 {{ agent.installs.length - 1 }} 处安装
-                      <NIcon :size="12" class="installs-caret">
-                        <ChevronUp v-if="expandedId === agent.id" />
-                        <ChevronDown v-else />
-                      </NIcon>
-                    </button>
+          <div v-for="group in groups" :key="group.key" class="agent-group">
+            <header class="agent-group-head">
+              <span class="agent-group-title">{{ group.label }}</span>
+              <span class="agent-group-hint">{{ group.hint }}</span>
+              <span class="agent-group-count tnum">{{ group.items.length }}</span>
+            </header>
+            <div v-for="agent in group.items" :key="agent.id" class="agent-block">
+              <div class="agent-row agent-grid">
+                <div class="cell-agent">
+                  <span class="cell-icon" :style="{ background: agentIconBgOf(agent.command) }">
+                    <img
+                      class="cell-icon-img"
+                      :src="agentIconOf(agent.command)"
+                      :alt="agent.name"
+                    />
+                  </span>
+                  <div class="cell-text">
+                    <span class="cell-title">{{ agent.name }}</span>
+                    <div class="cell-path-row">
+                      <NTooltip v-if="agent.path" placement="top" :delay="300">
+                        <template #trigger>
+                          <button
+                            class="cell-path mono"
+                            type="button"
+                            title="点击复制路径"
+                            @click="copyPath(agent.path)"
+                          >
+                            {{ agent.path }}
+                          </button>
+                        </template>
+                        <span class="tip-text">{{ agent.path }}</span>
+                      </NTooltip>
+                      <span v-else class="cell-path mono muted">未检测到</span>
+                      <button
+                        v-if="agent.installs.length > 1"
+                        class="cell-installs"
+                        type="button"
+                        :aria-expanded="expandedId === agent.id"
+                        @click="toggleInstalls(agent)"
+                      >
+                        另有 {{ agent.installs.length - 1 }} 处安装
+                        <NIcon :size="12" class="installs-caret">
+                          <ChevronUp v-if="expandedId === agent.id" />
+                          <ChevronDown v-else />
+                        </NIcon>
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div class="cell-version">
-                <div class="cell-version-row">
-                  <span v-if="agent.installed" class="cell-mono tnum">
-                    {{ agent.version ?? '—' }}
-                  </span>
+                <div class="cell-version">
+                  <div class="cell-version-row">
+                    <span v-if="agent.installed" class="cell-mono tnum">
+                      {{ agent.version ?? '—' }}
+                    </span>
 
-                  <!-- 操作进行中：版本列直接展示「安装中 / 升级中 / 卸载中」 -->
-                  <span v-if="isBusy(agent.command)" class="cell-op-busy">
-                    <NIcon :size="12" class="spin">
-                      <Loader2 />
-                    </NIcon>
-                    {{ busyLabel(agent.command) }}
-                  </span>
-
-                  <NButton
-                    v-else-if="!agent.installed"
-                    size="tiny"
-                    secondary
-                    @click="openOp(agent, 'install')"
-                  >
-                    <template #icon>
-                      <NIcon :size="13">
-                        <Download />
+                    <!-- 操作进行中：版本列直接展示「安装中 / 升级中 / 卸载中」 -->
+                    <span v-if="isBusy(agent.command)" class="cell-op-busy">
+                      <NIcon :size="12" class="spin">
+                        <Loader2 />
                       </NIcon>
-                    </template>
-                    安装
-                  </NButton>
-                  <NButton
-                    v-else-if="agent.latestVersion"
-                    size="tiny"
-                    secondary
-                    @click="openOp(agent, 'upgrade')"
+                      {{ busyLabel(agent.command) }}
+                    </span>
+
+                    <NButton
+                      v-else-if="!agent.installed"
+                      size="tiny"
+                      secondary
+                      @click="openOp(agent, 'install')"
+                    >
+                      <template #icon>
+                        <NIcon :size="13">
+                          <Download />
+                        </NIcon>
+                      </template>
+                      安装
+                    </NButton>
+                    <NButton
+                      v-else-if="agent.latestVersion"
+                      size="tiny"
+                      secondary
+                      @click="openOp(agent, 'upgrade')"
+                    >
+                      <template #icon>
+                        <NIcon :size="13">
+                          <RefreshCw />
+                        </NIcon>
+                      </template>
+                      升级
+                    </NButton>
+                  </div>
+                  <!-- 操作结果：真相在顶栏通知里，这里只展示 -->
+                  <span
+                    v-if="statusText(agent.command)"
+                    class="cell-upgrade-state"
+                    :class="opOf(agent.command)?.status"
                   >
-                    <template #icon>
-                      <NIcon :size="13">
-                        <RefreshCw />
-                      </NIcon>
-                    </template>
-                    升级
-                  </NButton>
-                </div>
-                <!-- 操作结果：真相在顶栏通知里，这里只展示 -->
-                <span
-                  v-if="statusText(agent.command)"
-                  class="cell-upgrade-state"
-                  :class="opOf(agent.command)?.status"
-                >
-                  {{ statusText(agent.command) }}
-                  <NTooltip v-if="failureReason(agent.command)" trigger="hover">
+                    {{ statusText(agent.command) }}
+                    <NTooltip v-if="failureReason(agent.command)" trigger="hover">
+                      <template #trigger>
+                        <button class="cell-warn" type="button" aria-label="操作失败原因">
+                          <CircleAlert :size="13" />
+                        </button>
+                      </template>
+                      <span class="tip-text">{{ failureReason(agent.command) }}</span>
+                    </NTooltip>
+                  </span>
+                  <span v-else-if="agent.latestVersion" class="cell-new">
+                    有新版本 <span class="cell-mono tnum">{{ agent.latestVersion }}</span>
+                  </span>
+                  <!-- 跑不起来的真实原因：不铺在列表里，鼠标移上去才看 -->
+                  <NTooltip v-if="agent.error" trigger="hover">
                     <template #trigger>
-                      <button class="cell-warn" type="button" aria-label="操作失败原因">
+                      <button class="cell-warn" type="button" aria-label="运行出错">
                         <CircleAlert :size="13" />
                       </button>
                     </template>
-                    <span class="tip-text">{{ failureReason(agent.command) }}</span>
+                    <span class="tip-text">{{ agent.error }}</span>
                   </NTooltip>
-                </span>
-                <span v-else-if="agent.latestVersion" class="cell-new">
-                  有新版本 <span class="cell-mono tnum">{{ agent.latestVersion }}</span>
-                </span>
-                <!-- 跑不起来的真实原因：不铺在列表里，鼠标移上去才看 -->
-                <NTooltip v-if="agent.error" trigger="hover">
-                  <template #trigger>
-                    <button class="cell-warn" type="button" aria-label="运行出错">
-                      <CircleAlert :size="13" />
-                    </button>
-                  </template>
-                  <span class="tip-text">{{ agent.error }}</span>
-                </NTooltip>
+                </div>
+
+                <div class="cell-status">
+                  <NTag v-if="!agent.installed" size="small" :bordered="false">未安装</NTag>
+                  <NTag v-else-if="agent.error" size="small" type="warning" :bordered="false">
+                    无法运行
+                  </NTag>
+                  <NTag v-else size="small" type="success" :bordered="false">可用</NTag>
+                </div>
+
+                <div class="cell-actions">
+                  <!-- 没装的 agent 没什么可操作的（安装走版本列的按钮） -->
+                  <CliRowMenu
+                    v-if="agent.installed"
+                    :agent-name="agent.name"
+                    :command="agent.command"
+                    @action="
+                      (action: CliMenuAction, command: string) => onRowAction(action, command)
+                    "
+                  />
+                </div>
               </div>
 
-              <div class="cell-status">
-                <NTag v-if="!agent.installed" size="small" :bordered="false">未安装</NTag>
-                <NTag v-else-if="agent.error" size="small" type="warning" :bordered="false">
-                  无法运行
-                </NTag>
-                <NTag v-else size="small" type="success" :bordered="false">可用</NTag>
-              </div>
-
-              <div class="cell-actions">
-                <!-- 没装的 agent 没什么可操作的（安装走版本列的按钮） -->
-                <CliRowMenu
-                  v-if="agent.installed"
-                  :agent-name="agent.name"
-                  :command="agent.command"
-                  @action="(action: CliMenuAction, command: string) => onRowAction(action, command)"
-                />
-              </div>
-            </div>
-
-            <!-- 行内展开：检测到 N 处安装 -->
-            <div v-if="expandedId === agent.id" class="install-panel">
-              <div class="panel-title">
-                检测到 {{ agent.installs.length }} 处安装
-                <span v-if="installsLoading" class="panel-loading">检测中…</span>
-              </div>
-              <div v-for="item in expandedInstalls" :key="item.path" class="install-row">
-                <span class="install-source">{{ item.source }}</span>
-                <span class="install-path" :title="item.path">{{ item.path }}</span>
-                <span class="install-version" :class="{ broken: !item.runnable }">
-                  {{ item.runnable ? (item.version ?? '版本未知') : '无法运行' }}
-                </span>
-                <span v-if="item.isPathDefault" class="install-default">默认</span>
+              <!-- 行内展开：检测到 N 处安装 -->
+              <div v-if="expandedId === agent.id" class="install-panel">
+                <div class="panel-title">
+                  检测到 {{ agent.installs.length }} 处安装
+                  <span v-if="installsLoading" class="panel-loading">检测中…</span>
+                </div>
+                <div v-for="item in expandedInstalls" :key="item.path" class="install-row">
+                  <span class="install-source">{{ item.source }}</span>
+                  <span class="install-path" :title="item.path">{{ item.path }}</span>
+                  <span class="install-version" :class="{ broken: !item.runnable }">
+                    {{ item.runnable ? (item.version ?? '版本未知') : '无法运行' }}
+                  </span>
+                  <span v-if="item.isPathDefault" class="install-default">默认</span>
+                </div>
               </div>
             </div>
           </div>
@@ -483,6 +530,33 @@ const toggleInstalls = async (agent: AgentInfo) => {
 .table-foot {
   margin-left: auto;
   font-size: 12px;
+  color: var(--c-text-4);
+}
+
+/* 分组头：运行时 / 工具 */
+.agent-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--c-border);
+  background: var(--c-surface-sunken);
+}
+
+.agent-group-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c-text-2);
+}
+
+.agent-group-hint {
+  font-size: 11px;
+  color: var(--c-text-4);
+}
+
+.agent-group-count {
+  margin-left: auto;
+  font-size: 11px;
   color: var(--c-text-4);
 }
 </style>

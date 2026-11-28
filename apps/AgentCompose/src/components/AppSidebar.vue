@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, type Component } from 'vue'
 import { NTooltip } from 'naive-ui'
 import {
   Blocks,
@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  Globe,
   Network,
   Server,
   Settings,
@@ -26,6 +27,7 @@ export type ViewKey =
   | 'agentEdit'
   | 'skillEdit'
   | 'wiki'
+  | 'browser'
   | 'settings'
 
 defineProps<{ active: ViewKey }>()
@@ -39,17 +41,38 @@ const toggleStyle = computed(() => ({
   '--toggle-left': `${collapsed.value ? 56 : 208}px`,
 }))
 
-const navItems = [
-  { key: 'skills' as const, label: 'Skills', icon: Blocks },
-  { key: 'mcp' as const, label: 'MCP', icon: Server },
-  { key: 'wiki' as const, label: 'Wiki', icon: BookOpen },
-  { key: 'agents' as const, label: 'Agents', icon: Network },
-  { key: 'extensions' as const, label: 'Pi 扩展', icon: PiGlyph },
-  { key: 'agentRuns' as const, label: '智能体', icon: Cpu },
+/** 导航项 */
+type NavItem = { key: ViewKey; label: string; icon: Component }
+
+/** 常驻的导航项 */
+const baseNavItems: NavItem[] = [
+  { key: 'skills', label: 'Skills', icon: Blocks },
+  { key: 'mcp', label: 'MCP', icon: Server },
+  { key: 'wiki', label: 'Wiki', icon: BookOpen },
+  { key: 'agents', label: 'Agents', icon: Network },
+  { key: 'extensions', label: 'Pi 扩展', icon: PiGlyph },
+  { key: 'agentRuns', label: '智能体', icon: Cpu },
 ]
 
-/** Agents 的计数：本机真实装好的 CLI 数量（探测结果在模块级共享） */
-const detectedCount = computed(() => agentScan.value.filter((agent) => agent.installed).length)
+/** 导航列表 */
+const navItems: NavItem[] = __DEV__
+  ? // 开发阶段：把只在开发时出现的页面接在后面（见 `@/data/devViews`）
+    //
+    // 写成三元式而不是 `.filter()` —— 发布构建里 `__DEV__` 是字面量 false，
+    // 打包器会把整个分支（连同那个数组字面量）一起删掉；
+    // `.filter()` 的写法实测没被消掉，发布包里还留着这个菜单项。
+    [...baseNavItems, { key: 'browser', label: '浏览器', icon: Globe }]
+  : baseNavItems
+
+/**
+ * Agents 的计数：本机真实装好的 CLI **运行时**数量（探测结果在模块级共享）。
+ *
+ * 只数运行时 —— 工具（比如 agent-browser）不是智能体运行时，
+ * 混进来这个徽标就不代表「能跑智能体的 CLI 有几个」了。
+ */
+const detectedCount = computed(
+  () => agentScan.value.filter((agent) => agent.installed && agent.kind !== 'tool').length,
+)
 </script>
 
 <template>

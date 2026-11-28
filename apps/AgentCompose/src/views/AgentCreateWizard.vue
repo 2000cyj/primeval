@@ -42,17 +42,26 @@ const loadAgents = async () => {
   }
 }
 
-/** 搜索结果：在探测到的 agent 里筛 */
+/**
+ * 只留能当运行时用的。
+ *
+ * 工具箱里的东西分两类：运行时（能被智能体当引擎跑）与工具
+ * （如 agent-browser，被浏览器页调用）。向导里选的是**运行时**，
+ * 工具不该出现在这个下拉里。
+ */
+const runtimeAgents = computed(() => agents.value.filter((agent) => agent.kind !== 'tool'))
+
+/** 搜索结果：在探测到的运行时里筛 */
 const visibleAgents = computed(() => {
   const word = keyword.value.trim().toLowerCase()
-  if (!word) return agents.value
-  return agents.value.filter((agent) =>
+  if (!word) return runtimeAgents.value
+  return runtimeAgents.value.filter((agent) =>
     `${agent.name}${agent.command}`.toLowerCase().includes(word),
   )
 })
 
 /** Pi（目前只支持它） */
-const piAgent = computed(() => agents.value.find((agent) => agent.command === 'pi'))
+const piAgent = computed(() => runtimeAgents.value.find((agent) => agent.command === 'pi'))
 const piInstalled = computed(() => piAgent.value?.installed === true)
 
 /** 选中的 agent（只有 Pi 能选） */
