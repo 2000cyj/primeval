@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, defineAsyncComponent } from 'vue'
 import {
   NConfigProvider,
   NGlobalStyle,
@@ -20,7 +20,18 @@ import AgentCreateWizard from '@/views/AgentCreateWizard.vue'
 import AgentEditView from '@/views/AgentEditView.vue'
 import SettingsView from '@/views/SettingsView.vue'
 import WikiView from '@/views/WikiView.vue'
+// 开发阶段的页面必须**异步引入** ——
+//
+// 这样它会被拆成单独的 chunk。发布构建里下面那个 `__DEV__ ? ... : null`
+// 换成常量 false 后，整个分支连同 `import()` 一起被删，
+// 打包器就不会把那个 chunk 列进依赖表。
+//
+// 直接 `import BrowserView from ...` 的话，3300 行代码和 CSS 会静态打进主包。
+const LazyBrowserView = __DEV__
+  ? defineAsyncComponent(() => import('@/views/BrowserView.vue'))
+  : null
 import { useNotifications } from '@/composables/useNotifications'
+import { isViewAvailable } from '@/data/devViews'
 import { useCliOps } from '@/composables/useCliOps'
 import { useExtensionOps } from '@/composables/useExtensionOps'
 import { useCreatedAgents } from '@/data/createdAgents'
@@ -132,17 +143,22 @@ const views: ViewKey[] = [
   'agentEdit',
   'skillEdit',
   'wiki',
+  'browser',
   'settings',
 ]
 
 const readHash = (): ViewKey => {
-  const key = window.location.hash.replace('#', '')
-  return views.includes(key as ViewKey) ? (key as ViewKey) : 'skills'
+  const key = window.location.hash.replace('#', '') as ViewKey
+  // 开发阶段的页面在发布版里不存在 —— 地址栏敲 `#browser` 也不能进去
+  if (views.includes(key) && isViewAvailable(key)) return key
+  return 'skills'
 }
 
 const activeView = ref<ViewKey>(readHash())
 
 const navigate = (key: ViewKey) => {
+  // 同一个门禁 —— 按钮、地址栏、代码里直接调都得走它
+  if (!isViewAvailable(key)) return
   activeView.value = key
   window.location.hash = key
 }
@@ -247,6 +263,15 @@ onBeforeUnmount(() => {
                 <WikiView v-else-if="activeView === 'wiki'" />
                 <SettingsView v-else-if="activeView === 'settings'" />
               </KeepAlive>
+
+              <!--
+              浏览器：**开发阶段才有**（见 `@/data/devViews`）。
+
+              不缓存 —— 它连着 agent-browser 的实时流，缓存的实例回来时
+              流已经断了，页面会是一片空白。浏览器进程本身不受影响
+              （daemon 在后台跑着），切回来重连就行。
+            -->
+              <component :is="LazyBrowserView" v-if="LazyBrowserView && activeView === 'browser'" />
 
               <!--
               编辑器 / 向导：**不缓存**。

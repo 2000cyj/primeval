@@ -8,3 +8,11 @@ declare module 'virtual:app-version' {
   /** 当前应用版本号。 */
   export const APP_VERSION: string
 }
+
+/**
+ * 开发阶段的标记 —— 由 `vite.config.ts` 的 `define` 注入。
+ *
+ * 开发 / 调试构建为 `true`，正式构建为 `false`（构建时静态替换）。
+ * 用途见 `data/devViews.ts`。
+ */
+declare const __DEV__: boolean
