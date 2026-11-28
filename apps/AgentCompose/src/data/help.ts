@@ -292,6 +292,18 @@ export const pages: HelpPage[] = [
     ],
   },
   {
+    title: '浏览器',
+    desc: '内嵌浏览器页。浏览器本体是 agent-browser，AgentSpace 只做窗口和桥。',
+    points: [
+      '浏览器本体是 agent-browser（vercel-labs，Apache-2.0）—— 这个页面只负责开窗口和转发命令',
+      '能开页面、跑 snapshot（读页面结构）、看 console（控制台输出与报错）',
+      '导出截图与 PDF：视口截图可复制或存到本地，也能导出整页截图和 PDF',
+      '人可以在页面里直接点网页、填表 —— 画面是 agent-browser 的实时流，你的点击会回传给它',
+      'agent 也能通过 MCP 驱动同一个浏览器：人和 agent 看到的是同一个页面',
+      '页面菜单里能调视口尺寸、缩放、保存登录态、清理 Cookie 与缓存',
+    ],
+  },
+  {
     title: '系统设置',
     desc: '命令行安装、数据导入导出、出站代理与应用版本。',
     points: [

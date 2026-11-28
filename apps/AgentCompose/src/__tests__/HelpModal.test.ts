@@ -120,6 +120,8 @@ describe('帮助中心', () => {
     expect(text).toContain('Wiki')
     expect(text).toContain('Agents')
     expect(text).toContain('智能体')
+    // 浏览器页（侧边栏最后一项）也得有说明
+    expect(text).toContain('agent-browser')
   })
 
   it('版本页签里有当前版本和检查按钮', async () => {
