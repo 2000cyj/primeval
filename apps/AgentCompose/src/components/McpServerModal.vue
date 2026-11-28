@@ -17,11 +17,20 @@ import { openUrl, probeServerDef } from '@/api/mcp'
 
 const message = useMessage()
 
-const props = defineProps<{
-  show: boolean
-  /** 传入即为编辑，null 为新增 */
-  server: McpServerDef | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    show: boolean
+    /** 传入即为编辑，不传或 null 为新增 */
+    server?: McpServerDef | null
+  }>(),
+  {
+    // 不传的时候也得是「新增」——
+    // 没有默认值的话 props.server 是 undefined，
+    // 而 `undefined !== null` 为真，会误判成「编辑」，
+    // 结果新增表单里的「常用预置」那一行根本不显示。
+    server: null,
+  },
+)
 
 const emit = defineEmits<{
   close: []
@@ -63,6 +72,40 @@ const blankForm = (): ServerForm => ({
 })
 
 const form = ref<ServerForm>(blankForm())
+
+/**
+ * 常用 server 预置 —— 新增时一键填好表单。
+ *
+ * 主要是 `agent-browser`：它是 AgentSpace 内嵌浏览器页的本体
+ * （vercel-labs，Apache-2.0）。装成 MCP server 之后，智能体就能驱动
+ * **同一个**浏览器 —— 人看的和 agent 动的是同一个页面。
+ */
+interface ServerPreset {
+  label: string
+  /** 填进表单的内容 */
+  fill: Partial<ServerForm>
+  /** 一句话说明 */
+  hint: string
+}
+
+const PRESETS: ServerPreset[] = [
+  {
+    label: 'agent-browser',
+    hint: '浏览器自动化 —— 内嵌浏览器页的本体，装上后智能体就能驱动同一个浏览器',
+    fill: {
+      name: 'agent-browser',
+      id: 'agent-browser',
+      transport: 'stdio',
+      command: 'agent-browser',
+      args: 'mcp',
+    },
+  },
+]
+
+/** 用一个预置填表单 */
+function applyPreset(preset: ServerPreset): void {
+  form.value = { ...blankForm(), ...preset.fill }
+}
 
 function rowsOf(record: Record<string, string> | undefined): KvRow[] {
   return Object.entries(record ?? {}).map(([key, value]) => ({ key, value }))
@@ -321,6 +364,22 @@ const submit = (): void => {
   >
     <div class="form-scroll">
       <div class="form">
+        <!-- 预置：新增时给个一键填好的入口 -->
+        <div v-if="!isEditing" class="preset-row">
+          <span class="preset-label">常用</span>
+          <NButton
+            v-for="preset in PRESETS"
+            :key="preset.label"
+            size="tiny"
+            secondary
+            :title="preset.hint"
+            @click="applyPreset(preset)"
+          >
+            {{ preset.label }}
+          </NButton>
+          <span class="preset-hint">{{ PRESETS[0]?.hint }}</span>
+        </div>
+
         <div class="form-row">
           <NFormItem
             label="名称"
@@ -536,6 +595,27 @@ const submit = (): void => {
 
 .form-item {
   margin-bottom: 14px;
+}
+
+/* 预置行 —— 新增时的一键入口 */
+.preset-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.preset-label {
+  color: var(--c-text-3);
+  font-size: 12px;
+}
+
+.preset-hint {
+  color: var(--c-text-3);
+  font-size: 11px;
+  flex: 1;
+  min-width: 160px;
 }
 
 .auth-box {

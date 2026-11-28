@@ -7,6 +7,7 @@ use tauri::{AppHandle, Manager};
 
 pub(crate) mod agents;
 mod agent_store;
+mod browser;
 mod extensions;
 mod github;
 mod history;
@@ -1201,6 +1202,8 @@ pub fn run() {
             // 自动备份：后台线程。启动时检查一次（补上关着的那段时间），
             // 之后每 24 小时一次。
             backup::spawn_auto_backup(app.handle().clone());
+            // 内嵌浏览器：流连接的通道存在这儿（发人的点击 / 键盘给浏览器）。
+            app.manage(browser::BrowserState::default());
             // Windows：关掉系统标题栏，改由应用自己画标题栏。
             // 不这么做的话，窗口上会出现「系统标题栏 + 应用顶栏」两层，
             // 应用名重复一次，两边高度/颜色也对不齐（cc-switch 也是这么干的）。
@@ -1229,6 +1232,12 @@ pub fn run() {
             agents::agents_upgrade,
             agents::agents_install,
             agents::agents_uninstall,
+            browser::browser_status,
+            browser::browser_cmd,
+            browser::browser_stream_connect,
+            browser::browser_stream_disconnect,
+            browser::browser_input,
+            browser::browser_engine_ready,
             skills::skills_list,
             skills::skills_git_repos,
             skills::skills_create_manual,
