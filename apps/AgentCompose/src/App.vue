@@ -30,6 +30,10 @@ import WikiView from '@/views/WikiView.vue'
 const LazyBrowserView = __DEV__
   ? defineAsyncComponent(() => import('@/views/BrowserView.vue'))
   : null
+// 终端页同样是开发阶段的页面 —— 异步引入，发布构建里整个分支连同 chunk 一起被删。
+const LazyTerminalView = __DEV__
+  ? defineAsyncComponent(() => import('@/views/TerminalView.vue'))
+  : null
 import { useNotifications } from '@/composables/useNotifications'
 import { isViewAvailable } from '@/data/devViews'
 import { useCliOps } from '@/composables/useCliOps'
@@ -144,6 +148,7 @@ const views: ViewKey[] = [
   'skillEdit',
   'wiki',
   'browser',
+  'terminal',
   'settings',
 ]
 
@@ -272,6 +277,10 @@ onBeforeUnmount(() => {
               （daemon 在后台跑着），切回来重连就行。
             -->
               <component :is="LazyBrowserView" v-if="LazyBrowserView && activeView === 'browser'" />
+              <component
+                :is="LazyTerminalView"
+                v-if="LazyTerminalView && activeView === 'terminal'"
+              />
 
               <!--
               编辑器 / 向导：**不缓存**。

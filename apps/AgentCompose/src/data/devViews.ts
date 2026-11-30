@@ -38,8 +38,10 @@ import type { ViewKey } from '@/components/AppSidebar.vue'
  *
  * - `browser` —— 内嵌浏览器。浏览器本体是 agent-browser，
  *   跟 agent 的联动还没打磨好（权限闸门、agent 侧入口都没做），先不对外。
+ * - `terminal` —— 内嵌终端。agent 通信协议（幂等投递、状态探测）还没做完，
+ *   先不对外。
  */
-export const DEV_ONLY_VIEWS: readonly ViewKey[] = ['browser'] as const
+export const DEV_ONLY_VIEWS: readonly ViewKey[] = ['browser', 'terminal'] as const
 
 /** 当前是不是开发阶段（构建时就被替换成字面量） */
 export const isDev: boolean = __DEV__

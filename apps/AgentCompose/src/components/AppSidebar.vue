@@ -11,6 +11,7 @@ import {
   Network,
   Server,
   Settings,
+  Terminal,
 } from 'lucide-vue-next'
 import { agentScan } from '@/api/agents'
 import { useSidebar } from '@/composables/useSidebar'
@@ -28,6 +29,7 @@ export type ViewKey =
   | 'skillEdit'
   | 'wiki'
   | 'browser'
+  | 'terminal'
   | 'settings'
 
 defineProps<{ active: ViewKey }>()
@@ -61,7 +63,11 @@ const navItems: NavItem[] = __DEV__
     // 写成三元式而不是 `.filter()` —— 发布构建里 `__DEV__` 是字面量 false，
     // 打包器会把整个分支（连同那个数组字面量）一起删掉；
     // `.filter()` 的写法实测没被消掉，发布包里还留着这个菜单项。
-    [...baseNavItems, { key: 'browser', label: '浏览器', icon: Globe }]
+    [
+      ...baseNavItems,
+      { key: 'browser', label: '浏览器', icon: Globe },
+      { key: 'terminal', label: '终端', icon: Terminal },
+    ]
   : baseNavItems
 
 /**
