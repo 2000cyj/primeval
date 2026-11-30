@@ -42,6 +42,7 @@ interface FakeTerminal {
   rows: number
   writes: Uint8Array[]
   disposed: boolean
+  disposeThrows: boolean
   dataHandler: ((data: string) => void) | null
   focused: boolean
   /** 选区相关 —— 终端组件用来判「有选区就复制」 */
@@ -96,10 +97,6 @@ vi.mock('@xterm/xterm', () => {
       this.focused = true
     }
 
-    dispose(): void {
-      this.disposed = true
-    }
-
     onData(handler: (data: string) => void): { dispose: () => void } {
       this.dataHandler = handler
       return {
@@ -136,6 +133,16 @@ vi.mock('@xterm/xterm', () => {
 
     scrollLines(amount: number): void {
       this.scrolled.push(amount)
+    }
+
+    /** 模拟 dispose 抛错（不兼容的 addon 就会这样）。 */
+    disposeThrows = false
+
+    dispose(): void {
+      if (this.disposeThrows) {
+        throw new Error("Cannot read properties of undefined (reading 'onShowLinkUnderline')")
+      }
+      this.disposed = true
     }
   }
   return { Terminal }
@@ -681,6 +688,26 @@ describe('终端页面', () => {
       cancelable: true,
     })
     expect(term.keyHandler?.(withoutSelection)).toBe(true)
+  })
+
+  it('卸载时就算 dispose 抛错也不能中断 —— 否则页面切不动', async () => {
+    const wrapper = await mountView()
+    const newButton = wrapper.findAll('button').find((button) => button.text().includes('新建终端'))
+    await newButton?.trigger('click')
+    await flushPromises()
+    await wrapper.vm.$nextTick()
+
+    const term = terminalInstances[terminalInstances.length - 1]
+    // 模拟不兼容的 addon：dispose 抛错
+    term.disposeThrows = true
+
+    // 卸载 —— **不能抛到外面**
+    const index = mounted.indexOf(wrapper)
+    if (index >= 0) mounted.splice(index, 1)
+    expect(() => wrapper.unmount()).not.toThrow()
+
+    // 后续清理还是要做 —— 连接得关掉
+    expect(MockWebSocket.instances[MockWebSocket.instances.length - 1].closed).toBe(true)
   })
 
   it('Ctrl+V 交给 xterm 自己处理 —— 自己再实现一遍会粘三份', async () => {

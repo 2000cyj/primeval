@@ -28,7 +28,6 @@ import { TriangleAlert } from 'lucide-vue-next'
 import { Terminal, type IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
-import { CanvasAddon } from '@xterm/addon-canvas'
 import '@xterm/xterm/css/xterm.css'
 import {
   connectTerminalDaemon,
@@ -228,17 +227,21 @@ const createTerminal = (host: HTMLElement): void => {
   const unicode11 = new Unicode11Addon()
   instance.loadAddon(fit)
   instance.loadAddon(unicode11)
-  // canvas 渲染器 —— 不用 webgl（GPU 进程重启会让终端全白且没有回退）
-  //
-  // addon-canvas 0.7.0 是给 xterm 5.x 写的，xterm 6 内部结构变过，
-  // 万一装不上就让 xterm 退回自带的 DOM 渲染器 —— 能用比好看重要。
-  try {
-    instance.loadAddon(new CanvasAddon())
-  } catch (error) {
-    emit('error', `canvas 渲染器装不上，已退回默认渲染器：${describe(error)}`)
-  }
   // 字宽表 —— 中文 / emoji 的列宽才算得对
   instance.unicode.activeVersion = '11'
+  //
+  // **不用 canvas 渲染器。**
+  //
+  // `@xterm/addon-canvas@0.7.0` 的 peerDependency 是 `@xterm/xterm@^5.0.0`，
+  // 我们用的是 xterm 6 —— 它内部还按 xterm 5 的字段名取东西
+  // （`i.linkifier`，xterm 6 改名成 `_linkifier2`），而且会
+  // `setRenderer()` 把 xterm 自己的 DOM renderer 顶掉。
+  //
+  // 后果：xterm 内部状态坏了 —— **卸载时报错**
+  // （`Cannot read properties of undefined (reading 'onShowLinkUnderline')`），
+  // 卸载流程中断 → **页面切不动**（终端 ↔ 浏览器菜单点了没反应）。
+  //
+  // xterm 6 自带的 DOM renderer 够用 —— 能用比好看重要。
   instance.open(host)
 
   term = instance
@@ -495,21 +498,40 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true
-  resizeObserver?.disconnect()
+  // **每一步都自己包起来。**
+  //
+  // 卸载钩子抛错 → Vue 的卸载流程中断 → 组件没真卸掉 →
+  // **页面切不动**（菜单点了没反应）。
+  //
+  // 之前就是这样的：某个 addon 的 dispose 抛了
+  // `Cannot read properties of undefined (reading 'onShowLinkUnderline')`，
+  // 后面几步（包括 xterm 实例本身的销毁）全没执行。
+  //
+  // 清理顺序也不能断 —— 后面的步骤得继续跑。
+  const safe = (label: string, action: () => void): void => {
+    try {
+      action()
+    } catch (error) {
+      emit('error', `终端清理失败（${label}）：${describe(error)}`)
+    }
+  }
+
+  safe('尺寸监听', () => resizeObserver?.disconnect())
   resizeObserver = null
-  wheelListener?.detach()
+  safe('滚轮监听', () => wheelListener?.detach())
   wheelListener = null
-  contextListener?.detach()
+  safe('右键监听', () => contextListener?.detach())
   contextListener = null
-  auxListener?.detach()
+  safe('中键监听', () => auxListener?.detach())
   auxListener = null
-  dataDisposable?.dispose()
+  safe('键盘输入', () => dataDisposable?.dispose())
   dataDisposable = null
-  connection?.close()
+  safe('连接', () => connection?.close())
   connection = null
-  fitAddon?.dispose()
+  safe('量尺寸 addon', () => fitAddon?.dispose())
   fitAddon = null
-  term?.dispose()
+  // xterm 实例最后销毁 —— 它会连带清理里面的 addon。
+  safe('终端实例', () => term?.dispose())
   term = null
   pending = []
 })
