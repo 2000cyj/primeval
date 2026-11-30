@@ -20,6 +20,7 @@
 //! - [`session`] —— 终端会话（PTY、滚动缓冲、流控）
 //! - [`server`] —— WebSocket 服务
 
+pub mod mouse;
 pub mod protocol;
 pub mod runtime;
 pub mod server;

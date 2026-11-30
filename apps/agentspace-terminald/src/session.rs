@@ -270,6 +270,16 @@ impl Session {
         command.env(ENV_TERMINAL, "1");
         command.env(ENV_TERMINAL_ID, stream_id.to_string());
         command.env(ENV_SHELL_FEATURES, "ready|markers");
+        // **清掉 Windows Terminal 的标记** ——
+        //
+        // 程序看到 WT_SESSION 就以为自己在 Windows Terminal 里，
+        // 于是用「Win32 输入模式」（ESC[?9001h）。
+        // 那个模式指望**终端本身**把鼠标事件转成 VT 序列 ——
+        // 而我们是 ConPTY，它不认识这个模式，鼠标事件直接被丢掉。
+        //
+        // 同一台机器上换个地方跑就点不动，最难查的就是这种。
+        command.env_remove("WT_SESSION");
+        command.env_remove("WT_PROFILE_ID");
         // 工作目录 = daemon 启动时的目录（①阶段客户端不能改）。
         if let Ok(cwd) = std::env::current_dir() {
             command.cwd(cwd);
@@ -523,13 +533,17 @@ fn spawn_reader(session: Arc<Session>, mut reader: Box<dyn Read + Send>) {
         let mut batch: Vec<u8> = Vec::with_capacity(FLUSH_SIZE);
         // DSR 可能被拆在两次读之间 —— 留住尾巴。
         let mut dsr_tail: Vec<u8> = Vec::new();
+        // 鼠标模式规范化 —— 见 mouse.rs。
+        let mut mouse = crate::mouse::MouseNormalizer::new();
         let mut ticker = tokio::time::interval(FLUSH_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 chunk = rx.recv() => {
                     let Some(chunk) = chunk else { break };
-                    batch.extend_from_slice(&chunk);
+                    // 鼠标模式先规范化 —— 后面的字节才是真正的程序输出。
+                    let normalized = mouse.process(&chunk);
+                    batch.extend_from_slice(&normalized);
                     // shell 问「光标在哪」—— 没人答它就一直等。
                     session.应答_dsr_询问(&mut dsr_tail, &chunk);
                     if batch.len() >= FLUSH_SIZE {
@@ -539,12 +553,19 @@ fn spawn_reader(session: Arc<Session>, mut reader: Box<dyn Read + Send>) {
                 _ = ticker.tick() => {
                     // 定时 flush —— 不等读线程。
                     if !batch.is_empty() {
+                        // 程序开了鼠标却没开 SGR —— 补上。
+                        if let Some(extra) = mouse.finish() {
+                            batch.extend_from_slice(&extra);
+                        }
                         session.flush(&mut batch);
                     }
                 }
             }
         }
         // 收尾 —— 把剩下的发出去。
+        if let Some(extra) = mouse.finish() {
+            batch.extend_from_slice(&extra);
+        }
         session.flush(&mut batch);
     });
 }
