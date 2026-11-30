@@ -348,9 +348,15 @@ fn origin_allowed(origin: &str) -> bool {
         return true;
     }
     // 本机回环 —— 端口随便。
-    if let Some(rest) = origin.strip_prefix("http://127.0.0.1:") {
-        let port = rest.split('/').next().unwrap_or("");
-        return !port.is_empty() && port.chars().all(|c| c.is_ascii_digit());
+    //
+    // **localhost 和 127.0.0.1 都要放行** —— Tauri 开发模式的 devUrl 是
+    // `http://localhost:5176`（见 tauri.conf.json），浏览器发的 Origin 就是
+    // `http://localhost:5176`。只放行 127.0.0.1 的话，开发模式下终端连不上。
+    for host in ["127.0.0.1", "localhost"] {
+        if let Some(rest) = origin.strip_prefix(&format!("http://{host}:")) {
+            let port = rest.split('/').next().unwrap_or("");
+            return !port.is_empty() && port.chars().all(|c| c.is_ascii_digit());
+        }
     }
     false
 }
@@ -394,11 +400,19 @@ mod tests {
         assert!(origin_allowed("http://tauri.localhost"));
         assert!(origin_allowed("http://127.0.0.1:5176"));
         assert!(origin_allowed("http://127.0.0.1:12345"));
+        // **localhost 也要放行** —— Tauri 开发模式的 devUrl 是
+        // `http://localhost:5176`，浏览器发的 Origin 就是它。
+        // 少了这条，开发模式下终端连不上（表现是一直「连接中」）。
+        assert!(origin_allowed("http://localhost:5176"));
+        assert!(origin_allowed("http://localhost:12345"));
         // 别的都不行
         assert!(!origin_allowed("https://evil.example.com"));
         assert!(!origin_allowed("http://192.168.1.10:5176"));
         assert!(!origin_allowed("http://127.0.0.1:not-a-port"));
-        assert!(!origin_allowed("http://localhost:5176"));
+        assert!(!origin_allowed("http://localhost:not-a-port"));
+        // 端口不能省
+        assert!(!origin_allowed("http://localhost"));
+        assert!(!origin_allowed("http://127.0.0.1"));
     }
 
     #[test]
