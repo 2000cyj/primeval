@@ -37,7 +37,36 @@
  * - **Alt+F4** —— 系统级关窗口，不该拦
  * - **F11 全屏** —— 拦掉（应用自己 Maximize 就够了）
  * - **F12 开发者工具（仅开发版）** —— 调试要看
+ *
+ * # 终端里要放行
+ *
+ * 上面那些快捷键在终端里**有另外的用途**：
+ *
+ * | 键 | 终端里 |
+ * |---|---|
+ * | Ctrl+E | 移到行尾（最常用） |
+ * | Ctrl+U / Ctrl+K | 清行 / 删到行尾 |
+ * | Ctrl+L | 清屏 |
+ * | Ctrl+W | 删词 |
+ * | Ctrl+P / Ctrl+R | 上条命令 / 搜历史 |
+ * | Alt+← / Alt+→ | 按词移动 |
+ * | 右键 / 中键 | 粘贴 |
+ *
+ * 拦截是 **document 级的捕获监听** —— 不看焦点在哪，全拦。
+ * 所以终端获得焦点时必须放行，否则终端基本不可用。
  */
+
+/**
+ * 事件是不是发生在**终端**里。
+ *
+ * xterm 的辅助 textarea（`.xterm-helper-textarea`）拿到焦点时，
+ * 键盘事件的 target 就是它；它在一个 `.xterm` 容器里。
+ */
+export const isTerminalEvent = (event: Event): boolean => {
+  const target = event.target as HTMLElement | null
+  if (!target || typeof target.closest !== 'function') return false
+  return target.closest('.xterm') !== null
+}
 
 /**
  * 要拦的浏览器快捷键。
@@ -140,9 +169,35 @@ const modifiersMatch = (
  * 这个按键是不是要拦的浏览器快捷键。
  *
  * @param isDev 开发模式？开发模式保留开发者工具快捷键（F12 等）。
+ * @param inTerminal 焦点在终端里？终端里这些键另有用途，放行。
  */
-export const isBrowserShortcut = (event: KeyboardEvent, isDev = import.meta.env.DEV): boolean => {
+export const isBrowserShortcut = (
+  event: KeyboardEvent,
+  isDev = import.meta.env.DEV,
+  inTerminal = false,
+): boolean => {
   const key = event.key.toLowerCase()
+  // 终端里：只拦纯应用级的（功能键）。
+  //
+  // Ctrl+E / Ctrl+U / Ctrl+K / Ctrl+L / Ctrl+W … 在终端里是行尾、清行、
+  // 清屏、删词 —— 拦了终端就没法用了。
+  if (inTerminal) {
+    // 功能键 —— 应用级的，终端里也没用（F5 刷新 / F11 全屏）。
+    if (PLAIN_KEYS.has(key) && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      return true
+    }
+    // 开发者工具：发布版拦（开发版保留 —— 调试要看）。
+    if (!isDev) {
+      for (const shortcut of DEVTOOLS_SHORTCUTS) {
+        if (shortcut.key === key && modifiersMatch(event, shortcut.modifiers)) {
+          return true
+        }
+      }
+    }
+    // 其余全放行 —— Ctrl+E / Ctrl+U / Ctrl+K / Ctrl+L / Ctrl+W …
+    // 在终端里是行尾、清行、删到行尾、清屏、删词。
+    return false
+  }
   for (const shortcut of MODIFIER_SHORTCUTS) {
     if (shortcut.key === key && modifiersMatch(event, shortcut.modifiers)) {
       return true
@@ -181,19 +236,23 @@ export const isBrowserShortcut = (event: KeyboardEvent, isDev = import.meta.env.
 export const disableBrowserFeatures = (): (() => void) => {
   // 右键菜单：WebView2 自带的那套（后退 / 前进 / 刷新 / 另存为 / 查看源代码…）
   const onContextMenu = (event: MouseEvent): void => {
+    // 终端里也拦 —— 免得弹浏览器的菜单。
+    // 终端的右键粘贴由终端组件自己做（见 TerminalPane.vue）。
     event.preventDefault()
   }
 
-  // 中键粘贴 —— 浏览器特性
+  // 中键粘贴 —— 浏览器特性。
+  //
+  // 终端里放行 —— 中键粘贴是终端的常用操作。
   const onAuxClick = (event: MouseEvent): void => {
-    if (event.button === 1) {
+    if (event.button === 1 && !isTerminalEvent(event)) {
       event.preventDefault()
     }
   }
 
   // 浏览器快捷键
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (isBrowserShortcut(event)) {
+    if (isBrowserShortcut(event, import.meta.env.DEV, isTerminalEvent(event))) {
       event.preventDefault()
     }
   }

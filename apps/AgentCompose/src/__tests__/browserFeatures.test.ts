@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { disableBrowserFeatures, isBrowserShortcut } from '@/composables/useBrowserFeatures'
 
 /**
@@ -101,5 +101,101 @@ describe('拦截器', () => {
     const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
     document.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(false)
+  })
+
+  // ── 终端里要放行 ──────────────────────────────────────────────
+  //
+  // 浏览器快捷键在终端里另有用途：Ctrl+E 移到行尾、Ctrl+U 清行、
+  // Ctrl+K 删到行尾、Ctrl+L 清屏、Ctrl+W 删词、Alt+左右按词移动……
+  // 拦了终端基本没法用。
+
+  describe('终端里', () => {
+    /** 造一个终端里的按键事件 */
+    const keyInTerminal = (init: KeyboardEventInit): KeyboardEvent => {
+      const host = document.createElement('div')
+      host.className = 'xterm'
+      const textarea = document.createElement('textarea')
+      textarea.className = 'xterm-helper-textarea'
+      host.appendChild(textarea)
+      document.body.appendChild(host)
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+      textarea.dispatchEvent(event)
+      return event
+    }
+
+    afterEach(() => {
+      document.querySelectorAll('.xterm').forEach((node) => node.remove())
+    })
+
+    it('终端里的 Ctrl+E 不拦（那是「移到行尾」）', () => {
+      const cleanup = disableBrowserFeatures()
+      const event = keyInTerminal({ key: 'e', ctrlKey: true })
+      expect(event.defaultPrevented).toBe(false)
+      cleanup()
+    })
+
+    it('终端里的 Ctrl+U / Ctrl+K / Ctrl+L 不拦', () => {
+      const cleanup = disableBrowserFeatures()
+      for (const key of ['u', 'k', 'l', 'w', 'p', 'r']) {
+        const event = keyInTerminal({ key, ctrlKey: true })
+        expect(event.defaultPrevented).toBe(false)
+      }
+      cleanup()
+    })
+
+    it('终端里的 Alt+左右不拦（按词移动）', () => {
+      const cleanup = disableBrowserFeatures()
+      const event = keyInTerminal({ key: 'ArrowLeft', altKey: true })
+      expect(event.defaultPrevented).toBe(false)
+      cleanup()
+    })
+
+    it('终端里的 F11 还是拦（应用级全屏）', () => {
+      const cleanup = disableBrowserFeatures()
+      const event = keyInTerminal({ key: 'F11' })
+      expect(event.defaultPrevented).toBe(true)
+      cleanup()
+    })
+
+    it('终端里的 F12：开发版保留，发布版拦', () => {
+      const cleanup = disableBrowserFeatures()
+      // 开发版（测试环境就是开发版）—— F12 保留，调试要看
+      const inDev = keyInTerminal({ key: 'F12' })
+      expect(inDev.defaultPrevented).toBe(false)
+      cleanup()
+
+      // 发布版 —— 拦
+      const event = new KeyboardEvent('keydown', { key: 'F12', bubbles: true, cancelable: true })
+      const target = document.createElement('div')
+      target.className = 'xterm'
+      document.body.appendChild(target)
+      const inRelease = isBrowserShortcut(event, false, true)
+      expect(inRelease).toBe(true)
+      target.remove()
+    })
+
+    it('终端外还是照拦', () => {
+      const cleanup = disableBrowserFeatures()
+      const event = new KeyboardEvent('keydown', {
+        key: 'e',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+      document.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      cleanup()
+    })
+
+    it('终端里的中键不拦（中键粘贴是终端的常用操作）', () => {
+      const cleanup = disableBrowserFeatures()
+      const host = document.createElement('div')
+      host.className = 'xterm'
+      document.body.appendChild(host)
+      const event = new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true })
+      host.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(false)
+      cleanup()
+    })
   })
 })

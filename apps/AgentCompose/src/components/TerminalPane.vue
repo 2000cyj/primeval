@@ -70,10 +70,66 @@ let connection: TerminalConnection | null = null
 let dataDisposable: IDisposable | null = null
 /** 容器尺寸监听 */
 let resizeObserver: ResizeObserver | null = null
+/** 滚轮监听器 —— 我们接管滚轮，不让它变成按键 */
+let wheelListener: MouseEventListener<WheelEvent> | null = null
+/** 右键粘贴的监听器 */
+let contextListener: MouseEventListener | null = null
 /** 看不见时攒下的输出 —— 等可见了再写进 xterm */
 let pending: Array<{ bytes: Uint8Array; seq: number }> = []
 /** 组件卸载了没 */
 let disposed = false
+
+/**
+ * 鼠标事件监听器 —— 拆出来是为了能干净地卸掉。
+ *
+ * 用**捕获阶段**（`capture: true`）：xterm 自己的处理也在冒泡阶段，
+ * 捕获阶段先拿到，才能在它之前 `preventDefault`。
+ */
+class MouseEventListener<E extends MouseEvent = MouseEvent> {
+  private readonly type: string
+  private readonly handler: (event: E) => void
+  private target: HTMLElement | null = null
+
+  constructor(type: string, handler: (event: E) => void) {
+    this.type = type
+    this.handler = handler
+  }
+
+  attach(target: HTMLElement): void {
+    this.detach()
+    this.target = target
+    target.addEventListener(this.type, this.handler as EventListener, {
+      capture: true,
+      // 滚轮要 preventDefault —— 不能是 passive
+      passive: false,
+    })
+  }
+
+  detach(): void {
+    this.target?.removeEventListener(this.type, this.handler as EventListener, true)
+    this.target = null
+  }
+}
+
+/** PageUp —— 终端标准序列（CSI 5 ~）。 */
+const PAGE_UP = '\x1b[5~'
+
+/** PageDown —— 终端标准序列（CSI 6 ~）。 */
+const PAGE_DOWN = '\x1b[6~'
+
+/** 从剪贴板读文本 —— 右键粘贴用。 */
+const pasteFromClipboard = async (): Promise<void> => {
+  try {
+    const text = await navigator.clipboard.readText()
+    if (!text) return
+    // 单行文本粘贴完直接回车（终端里粘贴命令一般要执行）。
+    // 多行文本（复制了一段代码）不能自动回车 —— 会执行一半。
+    const payload = text.includes('\n') ? text : `${text}\r`
+    connection?.write(new TextEncoder().encode(payload))
+  } catch {
+    // 剪贴板读不了（没焦点 / 没权限）—— 不打扰用户
+  }
+}
 
 /** 顶上的横幅 —— 断开时显示 */
 const bannerText = computed(() => {
@@ -166,6 +222,70 @@ const createTerminal = (host: HTMLElement): void => {
     })
     resizeObserver.observe(host)
   }
+
+  // ── 滚轮自己接管 ──
+  //
+  // # 为什么不能交给 xterm 默认行为
+  //
+  // xterm 有个「alternate scroll」：程序在**备用屏幕**里、且没开鼠标跟踪时，
+  // 它把滚轮转成**上下箭头**发给程序（实测：`ESC[A` / `ESC[B`）。
+  //
+  // Pi 就是这种：它进备用屏幕（`ESC[?1049h`），但**不开**鼠标跟踪
+  // （`options.mouse ?? false`，没有对外的开关）。
+  //
+  // 结果：滚轮 → 上箭头 → Pi 的输入框翻历史 —— **翻的是输入历史，不是内容**。
+  // 用户想往上翻对话，看到的却是输入框的「记忆」。
+  //
+  // # 我们要的行为
+  //
+  // - 程序开了鼠标跟踪 → 交给 xterm（它会转成 SGR 鼠标事件发给程序）
+  // - 程序没开 + 在**备用屏幕** → 发 PageUp / PageDown 给程序。
+  //   Pi 的键位是这么定的：
+  //   `"tui.altScreen.pageUp": { defaultKeys: "pageUp", description: "Scroll viewport up one page" }`
+  //   而上下箭头它绑给了**输入框历史** —— 所以不能用箭头。
+  //   PageUp / PageDown 也是 TUI 的通用约定（iTerm2 的
+  //   「Send Page Up/Down for alternate scroll」就是这个）。
+  // - 程序没开 + 在**普通屏幕** → 滚终端自己的历史（shell 的输出就该在终端里滚）
+  wheelListener = new MouseEventListener('wheel', (event: WheelEvent) => {
+    const instance = term
+    if (!instance || disposed) return
+    // 程序开了鼠标跟踪 —— 交给 xterm（它会转成 SGR 鼠标事件发给程序）。
+    //
+    // **注意** `modes.mouseTrackingMode` 是**字符串**不是布尔：
+    // 'none' | 'x10' | 'vt200' | 'drag' | 'any'。
+    // 写成 `if (modes.mouseTrackingMode)` 的话 'none' 也是真值 ——
+    // 判断永远成立，处理器每次都提前返回，滚轮还是变成箭头。
+    if (instance.modes.mouseTrackingMode !== 'none') return
+    event.preventDefault()
+    event.stopPropagation()
+    // deltaY 是像素，一格约 40px（跟 xterm 的行高接近）
+    const lines = Math.max(1, Math.round(Math.abs(event.deltaY) / 40))
+    const down = event.deltaY > 0
+    if (instance.buffer.active.type === 'alternate') {
+      // 备用屏幕 —— 程序自己管滚动，发 PageUp / PageDown
+      const sequence = down ? PAGE_DOWN : PAGE_UP
+      connection?.write(new TextEncoder().encode(sequence.repeat(lines)))
+      return
+    }
+    // 普通屏幕 —— 滚终端自己的历史
+    instance.scrollLines(down ? -lines : lines)
+  })
+  wheelListener.attach(host)
+
+  // ── 右键粘贴 ──
+  //
+  // Windows Terminal / iTerm2 都是右键粘贴。
+  // 应用层把浏览器的右键菜单拦掉了（见 useBrowserFeatures），这里自己补上。
+  //
+  // **程序开了鼠标跟踪时不抢** —— 那时右键是给程序用的。
+  contextListener = new MouseEventListener('contextmenu', (event: MouseEvent) => {
+    const instance = term
+    if (!instance || disposed) return
+    if (instance.modes.mouseTrackingMode !== 'none') return
+    event.preventDefault()
+    void pasteFromClipboard()
+  })
+  contextListener.attach(host)
 }
 
 /**
@@ -289,6 +409,10 @@ onBeforeUnmount(() => {
   disposed = true
   resizeObserver?.disconnect()
   resizeObserver = null
+  wheelListener?.detach()
+  wheelListener = null
+  contextListener?.detach()
+  contextListener = null
   dataDisposable?.dispose()
   dataDisposable = null
   connection?.close()
