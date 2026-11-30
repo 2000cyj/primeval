@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { disableBrowserFeatures, isBrowserShortcut } from '@/composables/useBrowserFeatures'
 
 /**
@@ -101,6 +101,51 @@ describe('拦截器', () => {
     const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
     document.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(false)
+  })
+
+  it('重复调用不会装两套 —— 后一次顶掉前一次', () => {
+    // App.vue 重新挂载时会再调一次。
+    // 不顶掉的话 document 上就挂着两套，而**旧的那套还在跑** ——
+    // 它闭包里的 isBrowserShortcut 是旧代码，终端里的快捷键就又被打回了。
+    //
+    // 怎么证明「只有一套」？数监听器：**装了的减掉卸掉的 == 1**。
+    const addSpy = vi.spyOn(document, 'addEventListener')
+    const removeSpy = vi.spyOn(document, 'removeEventListener')
+    try {
+      disableBrowserFeatures()
+      disableBrowserFeatures()
+
+      const count = (spy: typeof addSpy): number =>
+        spy.mock.calls.filter((call) => call[0] === 'keydown').length
+      expect(count(addSpy) - count(removeSpy)).toBe(1)
+    } finally {
+      addSpy.mockRestore()
+      removeSpy.mockRestore()
+    }
+  })
+
+  it('重复调用后，终端里的快捷键还是放行', () => {
+    disableBrowserFeatures()
+    const cleanup = disableBrowserFeatures()
+
+    const host = document.createElement('div')
+    host.className = 'xterm'
+    const textarea = document.createElement('textarea')
+    textarea.className = 'xterm-helper-textarea'
+    host.appendChild(textarea)
+    document.body.appendChild(host)
+
+    const event = new KeyboardEvent('keydown', {
+      key: 'e',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    textarea.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
+
+    host.remove()
+    cleanup()
   })
 
   // ── 终端里要放行 ──────────────────────────────────────────────

@@ -192,6 +192,9 @@ const onKeydown = (event: KeyboardEvent) => {
   toggleSidebar()
 }
 
+/** 浏览器特性拦截器的清理函数 —— 组件卸载时要卸。 */
+let browserFeaturesCleanup: (() => void) | null = null
+
 onMounted(async () => {
   window.addEventListener('hashchange', onHashChange)
   // 侧边栏收起状态从 localStorage 读回来
@@ -200,7 +203,10 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   // 关掉 webview 的浏览器特性：右键菜单、Ctrl+P / Ctrl+F / F12 等快捷键。
   // 桌面端不该像个浏览器。
-  disableBrowserFeatures()
+  //
+  // **cleanup 要留着** —— 不留的话 App.vue 重新挂载时会多装一套监听器，
+  // 而旧的那套还在跑（里面是旧代码），终端里的快捷键就又被打回了。
+  browserFeaturesCleanup = disableBrowserFeatures()
   // Windows 上关掉系统标题栏，改用应用内标题栏 —— 先问后端要不要画窗口按钮
   void initWindowChrome()
   // 升级历史从磁盘读回来（重启后还在），再给失败的那些绑上「重试」。
@@ -219,6 +225,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', onHashChange)
   window.removeEventListener('keydown', onKeydown)
+  browserFeaturesCleanup?.()
+  browserFeaturesCleanup = null
 })
 </script>
 
