@@ -1,0 +1,39 @@
+[package]
+name = "agentspace-terminald"
+version = "1.0.9"
+description = "AgentSpace 的终端守护进程 —— 起 PTY，用 WebSocket 把终端输出送给前端"
+edition = "2021"
+
+[lib]
+name = "agentspace_terminald"
+path = "src/lib.rs"
+
+[[bin]]
+name = "agentspace-terminald"
+path = "src/main.rs"
+
+[dependencies]
+# 帧协议（跟前端一一对应）。
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 令牌用系统随机源 —— **不要自己实现弱随机**（能猜到就能连上别人的终端）。
+getrandom = "0.3"
+# PTY。Windows 上是 ConPTY（CreatePseudoConsole），Linux/macOS 上是 forkpty。
+# 精确 pin 0.9.0 —— 0.8 → 0.9 换过 Windows 后端（nix 0.28）。
+portable-pty = "=0.9.0"
+# WebSocket 服务端。
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "macros",
+    "net",
+    "io-util",
+    "sync",
+    "time",
+    "signal",
+] }
+tokio-tungstenite = "0.30"
+# WebSocket 流是 Stream/Sink —— 要 StreamExt / SinkExt 才能 .next() / .send()。
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+
+[profile.release]
+strip = true
