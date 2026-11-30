@@ -72,8 +72,10 @@ let dataDisposable: IDisposable | null = null
 let resizeObserver: ResizeObserver | null = null
 /** 滚轮监听器 —— 我们接管滚轮，不让它变成按键 */
 let wheelListener: MouseEventListener<WheelEvent> | null = null
-/** 右键粘贴的监听器 */
+/** 右键粘贴 / 复制的监听器。 */
 let contextListener: MouseEventListener | null = null
+/** 中键粘贴的监听器。 */
+let auxListener: MouseEventListener | null = null
 /** 看不见时攒下的输出 —— 等可见了再写进 xterm */
 let pending: Array<{ bytes: Uint8Array; seq: number }> = []
 /** 组件卸载了没 */
@@ -117,17 +119,49 @@ const PAGE_UP = '\x1b[5~'
 /** PageDown —— 终端标准序列（CSI 6 ~）。 */
 const PAGE_DOWN = '\x1b[6~'
 
-/** 从剪贴板读文本 —— 右键粘贴用。 */
+/** 把文本送进终端（当作用户输入）。 */
+const writeToTerminal = (text: string): void => {
+  if (!text) return
+  connection?.write(new TextEncoder().encode(text))
+}
+
+/**
+ * 读剪贴板并粘贴。
+ *
+ * **不自动回车** —— 粘贴就是粘贴。
+ * 之前这里给单行文本追加了 `\r`，结果用户右键想「复制选中的字」，
+ * 变成「粘贴剪贴板内容并直接执行」—— 那是能误操作命令的。
+ *
+ * 用 xterm 的 `paste()` 而不是直接写字节 —— 它会处理 bracketed paste
+ * 协议（程序开了 bracketed paste 时要包 OSC 52 序列）。
+ */
 const pasteFromClipboard = async (): Promise<void> => {
+  const instance = term
+  if (!instance) return
   try {
     const text = await navigator.clipboard.readText()
     if (!text) return
-    // 单行文本粘贴完直接回车（终端里粘贴命令一般要执行）。
-    // 多行文本（复制了一段代码）不能自动回车 —— 会执行一半。
-    const payload = text.includes('\n') ? text : `${text}\r`
-    connection?.write(new TextEncoder().encode(payload))
+    instance.paste(text)
   } catch {
     // 剪贴板读不了（没焦点 / 没权限）—— 不打扰用户
+  }
+}
+
+/**
+ * 把当前选区复制到剪贴板。
+ *
+ * @returns 复制成功返回 true。
+ */
+const copySelection = async (): Promise<boolean> => {
+  const instance = term
+  if (!instance || !instance.hasSelection()) return false
+  const text = instance.getSelection()
+  if (!text) return false
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -260,32 +294,86 @@ const createTerminal = (host: HTMLElement): void => {
     event.stopPropagation()
     // deltaY 是像素，一格约 40px（跟 xterm 的行高接近）
     const lines = Math.max(1, Math.round(Math.abs(event.deltaY) / 40))
+    // deltaY > 0 = 滚轮**向下**（看更新的内容）
     const down = event.deltaY > 0
     if (instance.buffer.active.type === 'alternate') {
       // 备用屏幕 —— 程序自己管滚动，发 PageUp / PageDown
       const sequence = down ? PAGE_DOWN : PAGE_UP
-      connection?.write(new TextEncoder().encode(sequence.repeat(lines)))
+      writeToTerminal(sequence.repeat(lines))
       return
     }
-    // 普通屏幕 —— 滚终端自己的历史
-    instance.scrollLines(down ? -lines : lines)
+    // 普通屏幕 —— 滚终端自己的历史。
+    //
+    // **`scrollLines` 的方向**：正数 = 向下（朝最新），负数 = 向上（朝历史）。
+    // 证据：xterm 自己就是这么用的 ——
+    //   `scrollToBottom()` → `scrollLines(buffer.ybase - buffer.ydisp)`（正数）
+    //   `scrollToTop()`    → `scrollLines(-buffer.ydisp)`（负数）
+    //
+    // 滚轮向下 → 看更新的 → 往下 → 正数。
+    instance.scrollLines(down ? lines : -lines)
   })
   wheelListener.attach(host)
 
-  // ── 右键粘贴 ──
+  // ── 右键 / 中键 ──
   //
-  // Windows Terminal / iTerm2 都是右键粘贴。
-  // 应用层把浏览器的右键菜单拦掉了（见 useBrowserFeatures），这里自己补上。
+  // 应用的右键菜单被拦了（见 useBrowserFeatures），终端自己接管：
   //
-  // **程序开了鼠标跟踪时不抢** —— 那时右键是给程序用的。
-  contextListener = new MouseEventListener('contextmenu', (event: MouseEvent) => {
+  // - **有选区** → 复制选区（用户是想把这段字拿走）
+  // - **无选区** → 粘贴剪贴板（Windows Terminal / iTerm2 的习惯）
+  // - **中键** → 一直是粘贴的老传统
+  //
+  // **粘贴就是粘贴** —— 不自动回车。
+  // 之前给单行文本追加了 `\r`，结果右键复制选区变成了「粘贴并执行」，
+  // 那是要误操作命令的。
+  const handlePasteGesture = (event: MouseEvent): void => {
     const instance = term
     if (!instance || disposed) return
+    // 程序开了鼠标跟踪 —— 那时鼠标是给程序用的，别抢。
     if (instance.modes.mouseTrackingMode !== 'none') return
     event.preventDefault()
+    event.stopPropagation()
+    if (instance.hasSelection()) {
+      void copySelection()
+      return
+    }
     void pasteFromClipboard()
-  })
+  }
+
+  contextListener = new MouseEventListener('contextmenu', handlePasteGesture)
   contextListener.attach(host)
+
+  auxListener = new MouseEventListener('auxclick', (event: MouseEvent) => {
+    // 只有中键才是粘贴；左右键别管。
+    if (event.button !== 1) return
+    handlePasteGesture(event)
+  })
+  auxListener.attach(host)
+
+  // ── 键盘：复制 ──
+  //
+  // **Ctrl+V 不接管** —— xterm 自带：它监听辅助 textarea 的 paste 事件，
+  // 浏览器把剪贴板内容交给它（实测在 WebView2 里正常，而且**只粘一份**）。
+  //
+  // 自己再实现一遍会**粘三份**：我的实现 + xterm 的 paste 事件 +
+  // 程序（PowerShell 的 PSReadLine）收到的 ^V。
+  //
+  // **Ctrl+C 要管** —— xterm 只认「程序请求复制」，
+  // 用户自己用鼠标选中的字，程序是拿不到的。
+  //
+  // 有选区 → 复制；没选区 → **交给程序**（Ctrl+C 在终端里是中断信号，
+  // 抢了就没法中断正在跑的命令了）。
+  instance.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
+    const key = event.key.toLowerCase()
+    if (event.ctrlKey && !event.altKey && !event.metaKey) {
+      if (key === 'c' && instance.hasSelection()) {
+        event.preventDefault()
+        void copySelection()
+        // 不发给程序 —— 否则会中断正在跑的命令
+        return false
+      }
+    }
+    return true
+  })
 }
 
 /**
@@ -413,6 +501,8 @@ onBeforeUnmount(() => {
   wheelListener = null
   contextListener?.detach()
   contextListener = null
+  auxListener?.detach()
+  auxListener = null
   dataDisposable?.dispose()
   dataDisposable = null
   connection?.close()

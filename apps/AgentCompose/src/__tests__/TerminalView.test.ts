@@ -44,10 +44,24 @@ interface FakeTerminal {
   disposed: boolean
   dataHandler: ((data: string) => void) | null
   focused: boolean
+  /** 选区相关 —— 终端组件用来判「有选区就复制」 */
+  hasSelectionValue: boolean
+  selectionText: string
+  pasted: string[]
+  keyHandler: ((event: KeyboardEvent) => boolean) | null
+  /** 鼠标跟踪模式 —— 'none' 时滚轮由终端自己接管 */
+  modes: { mouseTrackingMode: 'none' | 'x10' | 'vt200' | 'drag' | 'any' }
+  /** 当前缓冲区 —— 'alternate' 是备用屏幕（TUI 程序） */
+  buffer: { active: { type: 'normal' | 'alternate' } }
+  scrolled: number[]
 }
 
 /** 建出来的假 xterm 实例 */
 const terminalInstances = vi.hoisted(() => [] as FakeTerminal[])
+
+/** 剪贴板 —— 终端的粘贴 / 复制都走它 */
+const readTextMock = vi.hoisted(() => vi.fn<() => Promise<string>>())
+const writeTextMock = vi.hoisted(() => vi.fn<(text: string) => Promise<void>>())
 
 vi.mock('@xterm/xterm', () => {
   class Terminal {
@@ -58,6 +72,13 @@ vi.mock('@xterm/xterm', () => {
     disposed = false
     dataHandler: ((data: string) => void) | null = null
     focused = false
+    hasSelectionValue = false
+    selectionText = ''
+    pasted: string[] = []
+    keyHandler: ((event: KeyboardEvent) => boolean) | null = null
+    modes = { mouseTrackingMode: 'none' as 'none' | 'x10' | 'vt200' | 'drag' | 'any' }
+    buffer = { active: { type: 'normal' as 'normal' | 'alternate' } }
+    scrolled: number[] = []
     unicode = { activeVersion: '6', versions: ['6'], register: () => {} }
 
     constructor(options: { disableStdin?: boolean } = {}) {
@@ -91,6 +112,30 @@ vi.mock('@xterm/xterm', () => {
     write(data: string | Uint8Array, callback?: () => void): void {
       this.writes.push(typeof data === 'string' ? new TextEncoder().encode(data) : data)
       callback?.()
+    }
+
+    // 选区 / 剪贴板 / 自定义按键 —— 终端组件用得到
+    hasSelection(): boolean {
+      return this.hasSelectionValue
+    }
+
+    getSelection(): string {
+      return this.selectionText
+    }
+
+    paste(data: string): void {
+      this.pasted.push(data)
+      this.dataHandler?.(data)
+    }
+
+    attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void {
+      this.keyHandler = handler
+    }
+
+    attachCustomWheelEventHandler(): void {}
+
+    scrollLines(amount: number): void {
+      this.scrolled.push(amount)
     }
   }
   return { Terminal }
@@ -471,11 +516,23 @@ describe('终端页面', () => {
     terminalInstances.length = 0
     globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket
     invokeMock.mockReset()
+    readTextMock.mockReset()
+    writeTextMock.mockReset()
+    readTextMock.mockResolvedValue('')
+    writeTextMock.mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', {
+      ...globalThis.navigator,
+      clipboard: {
+        readText: readTextMock,
+        writeText: writeTextMock,
+      },
+    })
   })
 
   afterEach(() => {
     while (mounted.length) mounted.pop()?.unmount()
     vi.useRealTimers()
+    vi.unstubAllGlobals()
   })
 
   it('空状态会给出引导', async () => {
@@ -535,5 +592,165 @@ describe('终端页面', () => {
 
     vi.advanceTimersByTime(60000)
     expect(MockWebSocket.instances).toHaveLength(1)
+  })
+
+  // ── 选区 / 剪贴板 ────────────────────────────────────────────
+  //
+  // 「鼠标选中复制」曾经变成「粘贴剪贴板并直接执行」——
+  // 用户右键想拿走一段字，结果命令被跑了。
+
+  /** 开一个终端并返回它的假 xterm 实例。 */
+  const openTerminal = async (): Promise<{
+    wrapper: Awaited<ReturnType<typeof mountView>>
+    term: FakeTerminal
+  }> => {
+    const wrapper = await mountView()
+    const newButton = wrapper.findAll('button').find((button) => button.text().includes('新建终端'))
+    await newButton?.trigger('click')
+    await flushPromises()
+    await wrapper.vm.$nextTick()
+    return { wrapper, term: terminalInstances[terminalInstances.length - 1] }
+  }
+
+  /** 在终端上造一次鼠标事件。 */
+  const fireOnHost = (wrapper: Awaited<ReturnType<typeof mountView>>, type: string): void => {
+    const host = wrapper.find('.terminal-host')
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'target', { value: host.element })
+    host.element.dispatchEvent(event)
+  }
+
+  /** 在终端上造一次滚轮。 */
+  const fireWheel = (wrapper: Awaited<ReturnType<typeof mountView>>, deltaY: number): void => {
+    const host = wrapper.find('.terminal-host')
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY })
+    Object.defineProperty(event, 'target', { value: host.element })
+    host.element.dispatchEvent(event)
+  }
+
+  it('右键有选区时是复制，不是粘贴', async () => {
+    const { wrapper, term } = await openTerminal()
+    term.hasSelectionValue = true
+    term.selectionText = 'SELECTED-TEXT'
+
+    fireOnHost(wrapper, 'contextmenu')
+    await flushPromises()
+
+    // 写进剪贴板的是**选区**
+    expect(writeTextMock).toHaveBeenCalledWith('SELECTED-TEXT')
+    // 没有把剪贴板内容送进终端
+    expect(term.pasted).toHaveLength(0)
+  })
+
+  it('右键没选区时是粘贴，而且不自动回车', async () => {
+    const { wrapper, term } = await openTerminal()
+    term.hasSelectionValue = false
+    readTextMock.mockResolvedValue('PASTED-CONTENT')
+
+    fireOnHost(wrapper, 'contextmenu')
+    await flushPromises()
+
+    expect(term.pasted).toEqual(['PASTED-CONTENT'])
+    // **不能有回车** —— 粘贴不该执行命令
+    expect(term.pasted[0]).not.toContain('\r')
+  })
+
+  it('Ctrl+C 有选区时复制，没选区时交给程序（中断信号）', async () => {
+    const { term } = await openTerminal()
+
+    // 有选区 —— 复制，不发给程序
+    term.hasSelectionValue = true
+    term.selectionText = 'COPY-ME'
+    const withSelection = new KeyboardEvent('keydown', {
+      key: 'c',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    expect(term.keyHandler?.(withSelection)).toBe(false)
+    await flushPromises()
+    expect(writeTextMock).toHaveBeenCalledWith('COPY-ME')
+    expect(term.writes).toHaveLength(0)
+
+    // 没选区 —— 放行，让 xterm 把 ^C 发给程序（中断）
+    term.hasSelectionValue = false
+    const withoutSelection = new KeyboardEvent('keydown', {
+      key: 'c',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    expect(term.keyHandler?.(withoutSelection)).toBe(true)
+  })
+
+  it('Ctrl+V 交给 xterm 自己处理 —— 自己再实现一遍会粘三份', async () => {
+    const { term } = await openTerminal()
+
+    const event = new KeyboardEvent('keydown', {
+      key: 'v',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    // 放行 —— xterm 监听辅助 textarea 的 paste 事件（实测只粘一份）
+    expect(term.keyHandler?.(event)).toBe(true)
+    expect(term.pasted).toHaveLength(0)
+    expect(readTextMock).not.toHaveBeenCalled()
+  })
+
+  it('普通屏幕滚轮向上 = 看更早的内容', async () => {
+    const { wrapper, term } = await openTerminal()
+    term.buffer.active.type = 'normal'
+
+    // deltaY < 0 = 滚轮向上
+    fireWheel(wrapper, -120)
+    await flushPromises()
+
+    // `scrollLines` 正数 = 向下，负数 = 向上（xterm 自己就这么用：
+    // scrollToBottom → 正数，scrollToTop → 负数）
+    expect(term.scrolled).toEqual([-3])
+  })
+
+  it('普通屏幕滚轮向下 = 看更新的内容', async () => {
+    const { wrapper, term } = await openTerminal()
+    term.buffer.active.type = 'normal'
+
+    fireWheel(wrapper, 120)
+    await flushPromises()
+
+    expect(term.scrolled).toEqual([3])
+  })
+
+  it('备用屏幕里滚轮发 PageUp / PageDown 给程序', async () => {
+    const { wrapper, term } = await openTerminal()
+    term.buffer.active.type = 'alternate'
+
+    // 客户端只在连接 OPEN 时才发帧
+    const socket = MockWebSocket.instances[MockWebSocket.instances.length - 1]
+    socket.open()
+    await flushPromises()
+
+    fireWheel(wrapper, -120)
+    await flushPromises()
+
+    // PageUp = ESC[5~；不走 scrollLines
+    expect(term.scrolled).toHaveLength(0)
+
+    // 发出去的是 Input 帧（opcode 5）
+    const payloads: string[] = []
+    for (const raw of socket.sent) {
+      const bytes =
+        raw instanceof ArrayBuffer
+          ? new Uint8Array(raw)
+          : ArrayBuffer.isView(raw)
+            ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+            : new Uint8Array()
+      const decoded = decodeFrame(bytes)
+      if (decoded && decoded.frame.opcode === FrameOpcode.Input) {
+        // 帧体前面还带了一份 streamId + seq，载荷在它们后面
+        payloads.push(new TextDecoder().decode(decoded.frame.bytes.subarray(8)))
+      }
+    }
+    expect(payloads.join('')).toContain('\x1b[5~')
   })
 })
