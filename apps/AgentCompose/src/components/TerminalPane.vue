@@ -1,0 +1,352 @@
+<script setup lang="ts">
+/**
+ * 单个终端。
+ *
+ * 一个 xterm.js 实例 + 一条到 daemon 的 WebSocket 连接。
+ *
+ * # 懒创建
+ *
+ * **组件挂载时不建连接、不建 xterm 实例** —— 等这个标签第一次真正可见
+ * （或者用户点了它）才建。
+ *
+ * 原因：xterm.js#6208 —— 隐藏的终端每次滚动都要重渲染整行，
+ * 一堆还没打开过的终端会把 CPU 和内存吃光。
+ *
+ * # 不可见时
+ *
+ * **不销毁实例**，只是：
+ *
+ * - `term.options.disableStdin = true`（别再收键盘）
+ * - 收到的输出**攒着**（`pending`），等可见了再写进 xterm
+ *
+ * 攒着的时候**不回 Ack** —— daemon 的额度用完就会暂停读 PTY。
+ * 这是协议设计的背压：**不丢数据**，代价是不可见时终端会「堵住」。
+ */
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { NIcon } from 'naive-ui'
+import { TriangleAlert } from 'lucide-vue-next'
+import { Terminal, type IDisposable } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { CanvasAddon } from '@xterm/addon-canvas'
+import '@xterm/xterm/css/xterm.css'
+import {
+  connectTerminalDaemon,
+  type TerminalConnection,
+  type TerminalConnectionState,
+  type TerminalDaemonInfo,
+} from '@/api/terminal'
+
+const props = defineProps<{
+  /** 这个终端的流 id —— daemon 第一次见到就建会话 */
+  streamId: number
+  /** daemon 的运行时信息 —— 还没拿到之前不建连接 */
+  daemon: TerminalDaemonInfo | null
+  /** 这个标签是不是当前显示的那个 */
+  active: boolean
+}>()
+
+const emit = defineEmits<{
+  /** 出错了 —— 交给上层提示 */
+  (event: 'error', message: string): void
+}>()
+
+// ────────────────────────────── 状态 ──────────────────────────────
+
+/** 终端容器元素 */
+const hostRef = ref<HTMLDivElement | null>(null)
+/** 连接状态 */
+const connectionState = ref<TerminalConnectionState>('connecting')
+/** 已经激活过了（xterm 实例建起来了） */
+const activated = ref(false)
+
+/** xterm 实例 —— 不是响应式数据 */
+let term: Terminal | null = null
+/** 量尺寸的 addon */
+let fitAddon: FitAddon | null = null
+/** 到 daemon 的连接 */
+let connection: TerminalConnection | null = null
+/** 键盘输入的监听句柄 */
+let dataDisposable: IDisposable | null = null
+/** 容器尺寸监听 */
+let resizeObserver: ResizeObserver | null = null
+/** 看不见时攒下的输出 —— 等可见了再写进 xterm */
+let pending: Array<{ bytes: Uint8Array; seq: number }> = []
+/** 组件卸载了没 */
+let disposed = false
+
+/** 顶上的横幅 —— 断开时显示 */
+const bannerText = computed(() => {
+  if (connectionState.value === 'connected') return ''
+  if (connectionState.value === 'connecting') return '连接中…'
+  return '连接已断开，重连中…'
+})
+
+// ────────────────────────────── xterm ──────────────────────────────
+
+/**
+ * 终端配色。
+ *
+ * 跟应用整体一致 —— **无彩石墨**：底色是 `--c-surface`，
+ * 文字是 `--c-text`，ANSI 十六色里只有红 / 绿 / 黄这三个语义色，
+ * 其余全用中性灰。
+ *
+ * xterm 的主题要的是**颜色值**（canvas 的 fillStyle），不能用 CSS 变量，
+ * 所以这里写的是 style.css 里那几个变量的字面值。
+ */
+const THEME = {
+  background: '#ffffff',
+  foreground: '#1c1c1a',
+  cursor: '#1c1c1a',
+  cursorAccent: '#ffffff',
+  selectionBackground: 'rgba(47, 47, 45, 0.18)',
+  black: '#1c1c1a',
+  red: '#b42318',
+  green: '#2f7d5d',
+  yellow: '#a16207',
+  blue: '#2f2f2d',
+  magenta: '#5c5c58',
+  cyan: '#5c5c58',
+  white: '#93938d',
+  brightBlack: '#5c5c58',
+  brightRed: '#b42318',
+  brightGreen: '#2f7d5d',
+  brightYellow: '#a16207',
+  brightBlue: '#2f2f2d',
+  brightMagenta: '#5c5c58',
+  brightCyan: '#5c5c58',
+  brightWhite: '#1c1c1a',
+}
+
+/** 报错信息 */
+const describe = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
+/** 建 xterm 实例（只建一次）。 */
+const createTerminal = (host: HTMLElement): void => {
+  const instance = new Terminal({
+    fontFamily: "'Cascadia Mono', Consolas, 'SFMono-Regular', 'Liberation Mono', monospace",
+    fontSize: 13,
+    lineHeight: 1.2,
+    cursorBlink: true,
+    scrollback: 5000,
+    allowProposedApi: true,
+    theme: THEME,
+  })
+
+  const fit = new FitAddon()
+  const unicode11 = new Unicode11Addon()
+  instance.loadAddon(fit)
+  instance.loadAddon(unicode11)
+  // canvas 渲染器 —— 不用 webgl（GPU 进程重启会让终端全白且没有回退）
+  //
+  // addon-canvas 0.7.0 是给 xterm 5.x 写的，xterm 6 内部结构变过，
+  // 万一装不上就让 xterm 退回自带的 DOM 渲染器 —— 能用比好看重要。
+  try {
+    instance.loadAddon(new CanvasAddon())
+  } catch (error) {
+    emit('error', `canvas 渲染器装不上，已退回默认渲染器：${describe(error)}`)
+  }
+  // 字宽表 —— 中文 / emoji 的列宽才算得对
+  instance.unicode.activeVersion = '11'
+  instance.open(host)
+
+  term = instance
+  fitAddon = fit
+
+  // 键盘输入 → UTF-8 字节 → Input 帧
+  dataDisposable = instance.onData((data) => {
+    connection?.write(new TextEncoder().encode(data))
+  })
+
+  // 容器尺寸变了 → 量尺寸 → Resize 帧
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      applyFit()
+    })
+    resizeObserver.observe(host)
+  }
+}
+
+/**
+ * 量尺寸并报给 daemon。
+ *
+ * 量不出来（容器还是 0 宽）就跳过 —— 下次 resize 再说。
+ */
+const applyFit = (): void => {
+  const instance = term
+  const fit = fitAddon
+  if (!instance || !fit || disposed) return
+  try {
+    fit.fit()
+  } catch {
+    // 容器还没布局好 —— 下次再试
+    return
+  }
+  const cols = instance.cols
+  const rows = instance.rows
+  if (!cols || !rows) return
+  connection?.resize(cols, rows)
+}
+
+/** 把攒着的输出写进 xterm。 */
+const flushPending = (): void => {
+  const instance = term
+  if (!instance || pending.length === 0) return
+  const items = pending
+  pending = []
+  for (const item of items) {
+    instance.write(item.bytes, () => {
+      // 写进去了才回执 —— daemon 的额度这时才该涨回来
+      connection?.ack(item.seq)
+    })
+  }
+}
+
+// ────────────────────────────── 连接 ──────────────────────────────
+
+/** 收到输出。 */
+const handleOutput = (streamId: number, bytes: Uint8Array, seq: number): void => {
+  if (streamId !== props.streamId) return
+  const instance = term
+  if (!instance) return
+  if (!props.active) {
+    // 看不见 —— 攒着。**先不回执**：daemon 的额度用完会暂停读 PTY，
+    // 这样数据不会丢（代价是不可见时终端会堵住）。
+    pending.push({ bytes, seq })
+    return
+  }
+  instance.write(bytes, () => {
+    // 渲染完了才回执
+    connection?.ack(seq)
+  })
+}
+
+/** 建连接。 */
+const connect = (): void => {
+  const info = props.daemon
+  if (!info || connection || disposed) return
+  const conn = connectTerminalDaemon(info, props.streamId)
+  connection = conn
+  conn.onState((state) => {
+    connectionState.value = state
+    // 连上了 —— 把尺寸报一遍（daemon 那边默认 80×24）
+    if (state === 'connected') applyFit()
+  })
+  conn.onOutput(handleOutput)
+  conn.onError((streamId, text) => {
+    if (streamId !== props.streamId) return
+    emit('error', text)
+  })
+}
+
+/** 激活 —— 建实例 + 建连接。 */
+const activate = (): void => {
+  if (activated.value || disposed) return
+  const host = hostRef.value
+  if (!host) return
+  activated.value = true
+  createTerminal(host)
+  connect()
+  applyFit()
+  term?.focus()
+}
+
+// ────────────────────────────── 生命周期 ──────────────────────────────
+
+watch(
+  () => props.active,
+  (active) => {
+    if (active) {
+      activate()
+      // 之前攒着的输出现在写进去
+      flushPending()
+      applyFit()
+      if (term) term.options.disableStdin = false
+      term?.focus()
+      return
+    }
+    // 不可见了 —— 停掉输入，输出攒着。**实例不销毁**
+    if (term) term.options.disableStdin = true
+  },
+  { immediate: true },
+)
+
+// daemon 信息是异步拿到的 —— 拿到之后补一次连接
+watch(
+  () => props.daemon,
+  () => {
+    if (activated.value) connect()
+  },
+)
+
+// 挂载的时候容器元素才拿到 —— 这时候才能建 xterm 实例
+onMounted(() => {
+  if (props.active) activate()
+})
+
+onBeforeUnmount(() => {
+  disposed = true
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  dataDisposable?.dispose()
+  dataDisposable = null
+  connection?.close()
+  connection = null
+  fitAddon?.dispose()
+  fitAddon = null
+  term?.dispose()
+  term = null
+  pending = []
+})
+</script>
+
+<template>
+  <div class="terminal-pane">
+    <div v-if="bannerText" class="terminal-banner" role="status">
+      <NIcon :size="14">
+        <TriangleAlert />
+      </NIcon>
+      <span>{{ bannerText }}</span>
+    </div>
+    <div ref="hostRef" class="terminal-host" @focusin="activate" />
+  </div>
+</template>
+
+<style scoped>
+.terminal-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+/* 断线提示条 */
+.terminal-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--c-warning);
+  background: var(--c-surface-sunken);
+  border-bottom: 1px solid var(--c-border);
+}
+
+/* 终端容器 */
+.terminal-host {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 8px;
+  overflow: hidden;
+}
+
+/* xterm 自己算高度 —— 不给的话 fit 量出来的行数是 0 */
+.terminal-host :deep(.xterm) {
+  height: 100%;
+}
+</style>

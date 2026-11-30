@@ -24,6 +24,7 @@ coverage/
 apps/AgentCompose/src-tauri/target/
 apps/agentspace-cli/target/
 apps/agentspace-core/target/
+apps/agentspace-terminald/target/
 # turbo 本地缓存(内容寻址,跨机器哈希不同,不提交)
 .turbo/
 

@@ -16,6 +16,7 @@ mod paths;
 mod backup;
 mod proxy;
 mod skills;
+mod terminal;
 mod updater;
 mod wiki;
 
@@ -1232,6 +1233,8 @@ pub fn run() {
             agents::agents_upgrade,
             agents::agents_install,
             agents::agents_uninstall,
+            terminal::terminal_daemon_ensure,
+            terminal::terminal_daemon_status,
             browser::browser_status,
             browser::browser_cmd,
             browser::browser_stream_connect,
