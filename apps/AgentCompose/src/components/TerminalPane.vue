@@ -43,6 +43,18 @@ const props = defineProps<{
   daemon: TerminalDaemonInfo | null
   /** 这个标签是不是当前显示的那个 */
   active: boolean
+  /**
+   * 页面是不是可见（当前是不是终端页）。
+   *
+   * 跟 `active` 是两回事：
+   *
+   * - `active` —— **标签**是不是选中的。决定输出往哪儿写。
+   * - `visible` —— **页面**是不是当前页。决定要不要抢键盘。
+   *
+   * 切到别的页面时：输出照收（终端还在跑，内容不能丢），
+   * 但**不能抢键盘** —— 不然用户在别处打字就打到终端里去了。
+   */
+  visible?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -479,6 +491,35 @@ watch(
     }
     // 不可见了 —— 停掉输入，输出攒着。**实例不销毁**
     if (term) term.options.disableStdin = true
+  },
+  { immediate: true },
+)
+
+// 页面可见性 —— 切到别的页面时不能抢键盘。
+//
+// 跟 `active` 分开：`active` 管「标签选没选中」（输出往哪写），
+// 这里管「当前是不是终端页」（键盘要不要给终端）。
+//
+// 切走时**输出照收** —— 终端还在跑，内容不能丢；
+// 只是不收键盘 —— 不然用户在别处打字就打到终端里去了。
+watch(
+  () => props.visible,
+  (visible) => {
+    const instance = term
+    if (!instance) return
+    if (visible === false) {
+      instance.options.disableStdin = true
+      // **把焦点也放掉** ——
+      // 不然焦点还停在终端的 textarea 上，切到别的页面直接打字就打到终端里。
+      instance.blur()
+      return
+    }
+    instance.options.disableStdin = false
+    // 隐藏的时候容器宽度是 0 —— 切回来得重新量一次尺寸，
+    // 不然字体会歪、行数也不对。
+    applyFit()
+    instance.refresh(0, instance.rows - 1)
+    instance.focus()
   },
   { immediate: true },
 )

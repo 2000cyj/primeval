@@ -18,7 +18,7 @@
  * 所以这里的 id **只增不复用**：关掉的终端占掉的 id 也不再给别人用，
  * 否则守护进程会以为那是「重连同一个终端」。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { NButton, NEmpty, NIcon, NSpace, NTag, useMessage } from 'naive-ui'
 import { Plus, X } from 'lucide-vue-next'
 import TerminalPane from '@/components/TerminalPane.vue'
@@ -46,6 +46,28 @@ const activeKey = ref<number | null>(null)
 let nextTabKey = 1
 /** 下一个 streamId —— 只增不复用 */
 let nextStreamId = 1
+
+/**
+ * 页面当前可见吗。
+ *
+ * 终端页是**常驻挂载**的（用 `v-show` 切显示，不卸载）——
+ * 终端还在跑，内容不能丢。但键盘不能抢 ——
+ * 用户在别的页面打字就打到终端里去了。
+ */
+const props = defineProps<{
+  /** 当前是不是终端页（不是「标签有没有选中」） */
+  visible?: boolean
+}>()
+
+const pageVisible = ref(props.visible !== false)
+
+watch(
+  () => props.visible,
+  (visible) => {
+    pageVisible.value = visible !== false
+  },
+  { immediate: true },
+)
 
 /** 守护进程的状态文字 */
 const daemonLabel = computed(() => {
@@ -159,6 +181,7 @@ onMounted(() => {
         :stream-id="tab.streamId"
         :daemon="daemon"
         :active="tab.key === activeKey"
+        :visible="pageVisible"
         @error="onPaneError"
       />
     </div>

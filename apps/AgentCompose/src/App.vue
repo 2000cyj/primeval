@@ -161,10 +161,32 @@ const readHash = (): ViewKey => {
 
 const activeView = ref<ViewKey>(readHash())
 
+/**
+ * 访问过的页面。
+ *
+ * 终端和浏览器是**常驻挂载**的（用 `v-show` 切显示，不卸载）——
+ * 它们的会话不能因为切一下页面就没了。
+ *
+ * 但**不能一开始就挂载**：
+ *
+ * - 终端页挂载会起 `agentspace-terminald` 守护进程；
+ * - 浏览器页挂载会连 agent-browser，把浏览器进程拉起来。
+ *
+ * 启动就跑这些太重 —— 所以**第一次访问才挂载**，之后一直留着。
+ */
+const visitedViews = ref<Set<ViewKey>>(new Set())
+
+/** 记下这个页面访问过了（常驻挂载的那些要用）。 */
+const markVisited = (key: ViewKey): void => {
+  if (visitedViews.value.has(key)) return
+  visitedViews.value = new Set([...visitedViews.value, key])
+}
+
 const navigate = (key: ViewKey) => {
   // 同一个门禁 —— 按钮、地址栏、代码里直接调都得走它
   if (!isViewAvailable(key)) return
   activeView.value = key
+  markVisited(key)
   window.location.hash = key
 }
 
@@ -180,7 +202,11 @@ const navigateBack = (fallback: ViewKey = 'skills') => {
 
 const onHashChange = () => {
   activeView.value = readHash()
+  markVisited(activeView.value)
 }
+
+// 启动时那个页面也算访问过
+markVisited(activeView.value)
 
 /** Ctrl+B：收起 / 展开侧边栏 */
 const onKeydown = (event: KeyboardEvent) => {
@@ -280,14 +306,33 @@ onBeforeUnmount(() => {
               <!--
               浏览器：**开发阶段才有**（见 `@/data/devViews`）。
 
-              不缓存 —— 它连着 agent-browser 的实时流，缓存的实例回来时
-              流已经断了，页面会是一片空白。浏览器进程本身不受影响
-              （daemon 在后台跑着），切回来重连就行。
+              **常驻挂载** —— 用 `v-show` 切显示，不卸载。
+              它连着 agent-browser 的实时流；卸载的话每次切回来都要重连，
+              画面会白一下。
+
+              第一次访问才挂载（`visitedViews`）——
+              浏览器进程不轻，启动就跑太浪费。
             -->
-              <component :is="LazyBrowserView" v-if="LazyBrowserView && activeView === 'browser'" />
+              <component
+                :is="LazyBrowserView"
+                v-if="LazyBrowserView && visitedViews.has('browser')"
+                v-show="activeView === 'browser'"
+              />
+
+              <!--
+              终端：**常驻挂载** —— 这是必须的。
+
+              终端跑在独立的守护进程里，界面只是它的窗口。
+              切到别的页面再切回来，终端里的东西（跑着的命令、scrollback、
+              标签页）都得还在 —— 不然「终端要活得比界面长」就白说了。
+
+              第一次访问才挂载 —— 不然启动就起守护进程了。
+            -->
               <component
                 :is="LazyTerminalView"
-                v-if="LazyTerminalView && activeView === 'terminal'"
+                v-if="LazyTerminalView && visitedViews.has('terminal')"
+                v-show="activeView === 'terminal'"
+                :visible="activeView === 'terminal'"
               />
 
               <!--
