@@ -476,6 +476,22 @@ export class UpstreamPool {
 
   /**
    * 调用上游工具（原始工具名，不带命名空间前缀）。
+   *
+   * # 失败后重连重试
+   *
+   * 抛异常 = **请求本身**失败（传输/协议层）；
+   * 工具执行失败（比如文件不存在）是 `isError: true` 的**结果**，不抛异常。
+   *
+   * 所以抛异常时重连重试是对的 —— 而且能治一个很常见的病：
+   *
+   * **Streamable HTTP 的 session 是服务端分配的。**
+   * IDEA MCP server 重启（IDEA 重启、插件重载）后旧 session 就没了，
+   * 服务端会回 `Streamable HTTP session not found`。
+   *
+   * 而 POST 失败**不会触发 `client.onclose`**（传输层还通）——
+   * 不会走 handleClose → scheduleReconnect，连接会**永远卡在坏 session 上**。
+   * 于是：手动「测试连接」是好的（新握手、新 session），
+   * 但 agent 实际调用一直失败。
    */
   async callTool(
     serverId: string,
@@ -484,7 +500,44 @@ export class UpstreamPool {
   ): Promise<CallToolResult> {
     const client = await this.ensureConnected(serverId)
     if (!client) throw new Error(`上游 MCP server 不可用：${serverId}`)
-    return client.callTool({ name: toolName, arguments: args })
+    try {
+      return await client.callTool({ name: toolName, arguments: args })
+    } catch (error) {
+      const entry = this.entries.get(serverId)
+      // 不是这个池管的、或者已经关了 —— 不重试
+      if (!entry || entry.closed) throw error
+      // 丢弃坏连接，重新握手，再试一次。
+      // 只重试一次：真的连不上就让它报错，别在这儿打转。
+      this.dropStaleSession(entry)
+      const fresh = await this.ensureConnected(serverId)
+      if (!fresh) throw error
+      return fresh.callTool({ name: toolName, arguments: args })
+    }
+  }
+
+  /**
+   * 丢掉一条**已经坏了**的连接（session 失效之类）。
+   *
+   * 不是「主动关闭」—— 完好的重连机会还要留着。
+   * 所以只复位状态、关掉旧 transport，**不设 `closed`**。
+   */
+  private dropStaleSession(entry: UpstreamEntry): void {
+    this.clearRefreshTimer(entry)
+    if (entry.reconnectTimer) {
+      clearTimeout(entry.reconnectTimer)
+      entry.reconnectTimer = undefined
+    }
+    const client = entry.client
+    entry.client = undefined
+    entry.transport = undefined
+    entry.closed = false
+    entry.reconnectAttempt = 0
+    this.setState(entry, 'disconnected')
+    if (client) {
+      void client.close().catch(() => {
+        // 关不掉就算了 —— 我们已经不要它了
+      })
+    }
   }
 
   /**
