@@ -324,7 +324,12 @@ export class UpstreamPool {
     const fromCache = live.length === 0 && cached.length > 0
     const status: McpUpstreamStatus = {
       serverId: entry.def.id,
-      state: entry.state,
+      // **有错误就不能报 `ready`。**
+      //
+      // 之前只看 `entry.state` —— 连接坏了但状态还是 `ready`，
+      // 界面就显示「连接成功」，而错误被藏在下面。
+      // 用户看到的就是「检测成功，一用就 session not found」。
+      state: entry.error && entry.state === 'ready' ? 'error' : entry.state,
       tools: live.length ? live : cached,
       error: entry.error,
       lastConnectedAt: entry.lastConnectedAt,
@@ -521,7 +526,7 @@ export class UpstreamPool {
    * 不是「主动关闭」—— 完好的重连机会还要留着。
    * 所以只复位状态、关掉旧 transport，**不设 `closed`**。
    */
-  private dropStaleSession(entry: UpstreamEntry): void {
+  private dropStaleSession(entry: UpstreamEntry, reason?: string): void {
     this.clearRefreshTimer(entry)
     if (entry.reconnectTimer) {
       clearTimeout(entry.reconnectTimer)
@@ -532,7 +537,10 @@ export class UpstreamPool {
     entry.transport = undefined
     entry.closed = false
     entry.reconnectAttempt = 0
-    this.setState(entry, 'disconnected')
+    // 状态得降到 `disconnected`，**不能留 `ready`**。
+    // 留着 ready 界面就会说「连接成功」，而实际一用就报错。
+    // 错误信息带上，让人一眼看出为什么在重连。
+    this.setState(entry, 'disconnected', reason)
     if (client) {
       void client.close().catch(() => {
         // 关不掉就算了 —— 我们已经不要它了
@@ -719,18 +727,25 @@ export class UpstreamPool {
       await this.refreshTools(entry)
       // 清单变了就同步更新缓存
       await this.cacheTools(entry.def.id, entry.tools)
-      this.bus.emit('upstream-status', this.statusOf(entry))
+      // 拉清单成功 = 连接确实活着。清掉之前的错误 ——
+      // 不然界面会一直挂着一条陈旧的红字。
+      if (entry.error) {
+        entry.error = undefined
+        this.setState(entry, 'ready')
+      } else {
+        this.bus.emit('upstream-status', this.statusOf(entry))
+      }
     } catch (error) {
-      entry.error = errorMessage(error)
-      this.bus.emit('upstream-status', this.statusOf(entry))
-      // **失败就把坏连接丢掉，重新握手。**
+      // **连接坏了 —— 状态得跟着变。**
       //
-      // 跟 callTool 一个道理：Streamable HTTP 的 session 失效后，
-      // POST 失败不会触发 `onclose` —— 不主动丢的话，这条连接
-      // 会一直拿着坏 session，每分钟报一次错，永远好不了。
+      // 原来只记 `entry.error`、`state` 还是 `ready`：
+      // 界面按 state 显示「连接成功」，把 error 藏了。
+      // 用户看到的就是「检测成功，但一用就 session not found」。
       //
-      // 靠这个定时刷新自愈比靠用户点一次工具更快。
-      this.dropStaleSession(entry)
+      // 把坏连接丢掉、重新握手。跟 callTool 一个道理：
+      // Streamable HTTP 的 session 失效后 POST 失败不会触发 `onclose`，
+      // 不主动丢的话，这条连接会一直拿着坏 session，永远好不了。
+      this.dropStaleSession(entry, errorMessage(error))
       void this.ensureConnected(entry.def.id)
     }
   }

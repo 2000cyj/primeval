@@ -101,6 +101,7 @@ describe('上游 session 失效后自愈', () => {
     // ① 先连上（拉一次清单会触发握手）
     await pool.callTool('idea', 'get_file_problems', { filePath: 'a.java' })
     const afterConnect = fake.initCount()
+    expect(pool.getStatuses()[0]?.state).toBe('ready')
 
     // ② 服务端重启 —— session 失效
     fake.restart()
@@ -114,5 +115,26 @@ describe('上游 session 失效后自愈', () => {
     // 而且现在能正常调用
     const result = await pool.callTool('idea', 'get_file_problems', { filePath: 'a.java' })
     expect(JSON.stringify(result)).toContain('OK:get_file_problems')
+  })
+
+  it('刷新失败时状态得降下去 —— 不能还报「连接成功」', async () => {
+    // 之前：只记 `entry.error`，`state` 还是 `ready`。
+    // 界面按 state 显示「连接成功」，错误被藏在下面 ——
+    // 用户看到的就是「检测成功，一用就 session not found」。
+    await pool.closeAll()
+    pool = new UpstreamPool([{ ...def, url: fake.url }], new EventBus(), {
+      toolRefreshIntervalMs: 40,
+    })
+    await pool.callTool('idea', 'get_file_problems', { filePath: 'a.java' })
+
+    // 服务端整个关掉 —— 真连不上了，重连也接不上
+    await fake.close()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    const status = pool.getStatuses().find((item) => item.serverId === 'idea')
+    // **不能是 ready** —— 那是在骗人
+    expect(status?.state).not.toBe('ready')
+    // 错误也要留着，让人知道为什么
+    expect(status?.error).toBeTruthy()
   })
 })
