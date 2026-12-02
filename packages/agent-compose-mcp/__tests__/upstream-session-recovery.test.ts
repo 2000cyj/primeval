@@ -86,4 +86,33 @@ describe('上游 session 失效后自愈', () => {
     // 两次调用共用同一条连接 —— 只握手一次
     expect(fake.initCount()).toBe(before + 1)
   })
+
+  it('定时刷清单失败也会自愈 —— 不只能靠调用工具', async () => {
+    // 定时刷新（默认 60s）走的是同一条连接。
+    // session 失效后它也会失败 —— 如果只记错误不丢连接，
+    // 会一直拿坏 session 每分钟报一次错，永远好不了。
+    //
+    // 刷新间隔设小一点，方便测。
+    await pool.closeAll()
+    pool = new UpstreamPool([{ ...def, url: fake.url }], new EventBus(), {
+      toolRefreshIntervalMs: 60,
+    })
+
+    // ① 先连上（拉一次清单会触发握手）
+    await pool.callTool('idea', 'get_file_problems', { filePath: 'a.java' })
+    const afterConnect = fake.initCount()
+
+    // ② 服务端重启 —— session 失效
+    fake.restart()
+
+    // ③ 等它自己靠定时刷新恢复
+    await new Promise((resolve) => setTimeout(resolve, 400))
+
+    // 应该已经重新握过手了（不需要任何人调工具）
+    expect(fake.initCount()).toBeGreaterThan(afterConnect)
+
+    // 而且现在能正常调用
+    const result = await pool.callTool('idea', 'get_file_problems', { filePath: 'a.java' })
+    expect(JSON.stringify(result)).toContain('OK:get_file_problems')
+  })
 })

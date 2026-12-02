@@ -723,6 +723,15 @@ export class UpstreamPool {
     } catch (error) {
       entry.error = errorMessage(error)
       this.bus.emit('upstream-status', this.statusOf(entry))
+      // **失败就把坏连接丢掉，重新握手。**
+      //
+      // 跟 callTool 一个道理：Streamable HTTP 的 session 失效后，
+      // POST 失败不会触发 `onclose` —— 不主动丢的话，这条连接
+      // 会一直拿着坏 session，每分钟报一次错，永远好不了。
+      //
+      // 靠这个定时刷新自愈比靠用户点一次工具更快。
+      this.dropStaleSession(entry)
+      void this.ensureConnected(entry.def.id)
     }
   }
 
