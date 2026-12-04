@@ -53,7 +53,28 @@ const { toggle: toggleSidebar } = useSidebar()
 
 /** 新建智能体：向导已经落盘了，这里只负责跳到智能体页 */
 const onAgentCreated = (): void => {
+  resetWizard()
   navigate('agentRuns')
+}
+
+/**
+ * 新建智能体向导的「重置代号」。
+ *
+ * 向导是**常驻挂载**的（切菜单再切回来，填了一半的东西不能丢），
+ * 但**用完之后下次进来要干净** —— 完成或取消时 +1，强制重新挂载。
+ */
+const wizardKey = ref(0)
+
+/** 向导用完了 —— 下次进来给个干净的。 */
+const resetWizard = (): void => {
+  wizardKey.value += 1
+  wizardInProgress.value = false
+}
+
+/** 向导被取消 —— 同样清掉，下次进来是干净的。 */
+const onWizardCancel = (): void => {
+  resetWizard()
+  navigateBack()
 }
 
 /** 正在编辑的智能体 id */
@@ -187,7 +208,35 @@ const navigate = (key: ViewKey) => {
   if (!isViewAvailable(key)) return
   activeView.value = key
   markVisited(key)
+  // 进向导 = 开始一次新建（切走菜单不算放弃）
+  if (key === 'agentCreate') wizardInProgress.value = true
   window.location.hash = key
+}
+
+/**
+ * 新建向导是不是还没走完。
+ *
+ * 向导是「智能体」页的**子视图** —— 侧边栏里没有它的入口。
+ * 所以点回「智能体」走的是 `navigate('agentRuns')` → 回到列表，
+ * 填了一半的表单就白填了。
+ *
+ * 切走菜单**不等于放弃** —— 记着这个标记，点「智能体」时回向导而不是回列表。
+ * 真正走完（完成 / 取消）才清掉。
+ */
+const wizardInProgress = ref(false)
+
+/**
+ * 侧边栏点了某个菜单。
+ *
+ * 跟 `navigate` 不一样：向导没走完时，点「智能体」要**回到向导**，
+ * 而不是回列表 —— 那是它的入口菜单。
+ */
+const onSidebarNavigate = (key: ViewKey): void => {
+  if (key === 'agentRuns' && wizardInProgress.value) {
+    navigate('agentCreate')
+    return
+  }
+  navigate(key)
 }
 
 /** 返回上一级：回到进入前的页面；没有可返回的历史记录时用 fallback */
@@ -270,8 +319,14 @@ onBeforeUnmount(() => {
         <div class="shell">
           <!-- 编辑 skill 时侧边栏仍高亮 Skills —— 它是 Skills 页的一部分 -->
           <AppSidebar
-            :active="activeView === 'skillEdit' ? 'skills' : activeView"
-            @navigate="navigate"
+            :active="
+              activeView === 'skillEdit'
+                ? 'skills'
+                : activeView === 'agentCreate'
+                  ? 'agentRuns'
+                  : activeView
+            "
+            @navigate="onSidebarNavigate"
           />
 
           <main class="main">
@@ -336,14 +391,26 @@ onBeforeUnmount(() => {
               />
 
               <!--
-              编辑器 / 向导：**不缓存**。
+              新建智能体向导：**常驻挂载**（用 `v-show` 切显示）。
 
-              它们是临时表单 —— 每次进来都该是干净的。而且 skill 编辑器有
+              切到别的菜单再切回来，填了一半的东西不能丢 ——
+              向导有四步表单，重新填一遍很烦。
+
+              第一次访问才挂载（`visitedViews`），不拖慢启动。
+
+              但**用完之后下次进来要干净** —— 完成或取消时 `wizardKey` +1，
+              强制重新挂载（见 `resetWizard`）。
+
+              编辑器（AgentEditView / SkillEditorView）**不缓存**：
+              它们是「改完就走」的临时表单，而且 skill 编辑器有
               「未保存提醒」，缓存的实例带着上一轮没保存的草稿回来会让人迷糊。
             -->
               <AgentCreateWizard
-                v-if="activeView === 'agentCreate'"
-                @cancel="navigateBack()"
+                v-if="visitedViews.has('agentCreate')"
+                v-show="activeView === 'agentCreate'"
+                :key="wizardKey"
+                :visible="activeView === 'agentCreate'"
+                @cancel="onWizardCancel"
                 @done="onAgentCreated"
               />
               <AgentEditView

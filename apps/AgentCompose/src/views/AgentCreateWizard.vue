@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NButton, NIcon, NInput, NRadio, NSpin, useMessage } from 'naive-ui'
 import { ArrowLeft, Copy, Monitor, Search, X } from 'lucide-vue-next'
 import { scanAgents, type AgentInfo, type PackagePlan } from '@/api/agents'
@@ -12,6 +12,16 @@ import { setUpgradeDoneHandler, useCliOps } from '@/composables/useCliOps'
 import EllipsisText from '@/components/EllipsisText.vue'
 
 const emit = defineEmits<{ cancel: []; done: [agent: CreatedAgentInput] }>()
+
+const props = defineProps<{
+  /**
+   * 当前是不是新建向导页。
+   *
+   * 向导是**常驻挂载**的（切菜单再切回来，填了一半的东西不能丢），
+   * 所以它得知道自己在不在台面上 —— 见下面 `visible` 的 watch。
+   */
+  visible?: boolean
+}>()
 
 const message = useMessage()
 const { performOp } = useCliOps()
@@ -99,15 +109,47 @@ const copyInstallCommand = async () => {
   message.success('安装命令已复制')
 }
 
-onMounted(() => {
+/** 重新探一遍本机的 agent。 */
+const refreshAgents = (): void => {
   void loadAgents()
+}
+
+onMounted(() => {
+  refreshAgents()
   // 装完（或升级完）重新探一遍：Pi 可能就装上了
-  setUpgradeDoneHandler(() => loadAgents())
+  setUpgradeDoneHandler(refreshAgents)
 })
 
 onBeforeUnmount(() => {
   setUpgradeDoneHandler(null)
 })
+
+// # 常驻挂载下的「升级完成」钩子归属
+//
+// `setUpgradeDoneHandler` 是**模块级单槽** —— 全局只有一个，
+// 谁后装谁抢到（AgentsView 也用同一个槽）。
+//
+// 向导现在是常驻挂载的（切走只是隐藏，不卸载），
+// 如果不管它：它会一直把钩子攥在手里（或者被 AgentsView 抢走），
+// 两种都不对。
+//
+// 所以：可见时接管、切走时让出去。
+//
+// 不加 `immediate` —— 首次挂载交给 `onMounted`，
+// 不然初始化会探两遍。
+watch(
+  () => props.visible,
+  (visible) => {
+    if (visible === false) {
+      // 让出去 —— 别抢 AgentsView 的
+      setUpgradeDoneHandler(null)
+      return
+    }
+    // 回到台面上 —— 重新接管，顺便刷一遍（离开期间可能装过东西）
+    refreshAgents()
+    setUpgradeDoneHandler(refreshAgents)
+  },
+)
 
 /* ---------- 第二步：配置 ---------- */
 
