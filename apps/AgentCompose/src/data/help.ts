@@ -30,6 +30,13 @@ export type HelpPage = {
   desc: string
   /** 页面上能做的事 */
   points: string[]
+  /**
+   * 开发阶段才有的页面（跟 `DEV_ONLY_VIEWS` 对应）。
+   *
+   * 发布版里菜单没有这一项 —— 帮助里也不该有，
+   * 不然用户照着说明去找菜单，找不到。
+   */
+  devOnly?: boolean
 }
 
 export type HelpTopic = {
@@ -293,6 +300,7 @@ export const pages: HelpPage[] = [
   },
   {
     title: '浏览器',
+    devOnly: true,
     desc: '内嵌浏览器页。浏览器本体是 agent-browser，AgentSpace 只做窗口和桥。',
     points: [
       '浏览器本体是 agent-browser（vercel-labs，Apache-2.0）—— 这个页面只负责开窗口和转发命令',

@@ -69,8 +69,11 @@ const filteredGroups = computed(() => {
 
 /** 界面说明（按搜索词过滤） */
 const filteredPages = computed(() => {
-  if (!needle.value) return pages
-  return pages.filter(
+  // 开发阶段的页面（浏览器 / 终端）不随发布版发出 ——
+  // 帮助里也不能有，不然用户照着说明去找菜单，找不到。
+  const visible = pages.filter((page) => !page.devOnly)
+  if (!needle.value) return visible
+  return visible.filter(
     (page) =>
       page.title.toLowerCase().includes(needle.value) ||
       page.desc.toLowerCase().includes(needle.value) ||
