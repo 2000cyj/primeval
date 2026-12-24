@@ -9,6 +9,7 @@ import {
   NRadioButton,
   NRadioGroup,
   NSpace,
+  NTooltip,
 } from 'naive-ui'
 import { Plug, Plus, Trash2 } from 'lucide-vue-next'
 import { useMessage } from 'naive-ui'
@@ -120,7 +121,30 @@ function recordOf(rows: KvRow[]): Record<string, string> {
   return record
 }
 
+/** 正在测试 */
+const testing = ref(false)
+/** 测试结果：成功/失败/需要授权 */
+const testResult = ref<{ ok: boolean; text: string; authorizeUrl?: string } | null>(null)
+
+/** 授权轮询：用户去浏览器授权是异步的，这里等着看结果 */
+const OAUTH_POLL_INTERVAL_MS = 3000
+const OAUTH_POLL_TIMEOUT_MS = 120_000
+let pollTimer: number | null = null
+let pollDeadline = 0
+
+const stopPolling = (): void => {
+  if (pollTimer !== null) {
+    window.clearTimeout(pollTimer)
+    pollTimer = null
+  }
+}
+
 function reset(): void {
+  // 换一条数据就重开弹窗时，上一次的测试结果不能留着 ——
+  // 否则编辑别的 server 还会显示上一条 server 的连接信息。
+  stopPolling()
+  testing.value = false
+  testResult.value = null
   const server = props.server
   if (!server) {
     form.value = blankForm()
@@ -229,24 +253,6 @@ const toDef = (): McpServerDef => {
     def.token = form.value.token.trim() || undefined
   }
   return def
-}
-
-/** 正在测试 */
-const testing = ref(false)
-/** 测试结果：成功/失败/需要授权 */
-const testResult = ref<{ ok: boolean; text: string; authorizeUrl?: string } | null>(null)
-
-/** 授权轮询：用户去浏览器授权是异步的，这里等着看结果 */
-const OAUTH_POLL_INTERVAL_MS = 3000
-const OAUTH_POLL_TIMEOUT_MS = 120_000
-let pollTimer: number | null = null
-let pollDeadline = 0
-
-const stopPolling = (): void => {
-  if (pollTimer !== null) {
-    window.clearTimeout(pollTimer)
-    pollTimer = null
-  }
 }
 
 /**
@@ -546,7 +552,14 @@ const submit = (): void => {
     <template #footer>
       <div class="foot">
         <div class="foot-left">
-          <NButton size="small" secondary :loading="testing" :disabled="!valid" @click="onTest">
+          <NButton
+            class="test-btn"
+            size="small"
+            secondary
+            :loading="testing"
+            :disabled="!valid"
+            @click="onTest"
+          >
             <template #icon>
               <NIcon :size="13">
                 <Plug />
@@ -554,11 +567,17 @@ const submit = (): void => {
             </template>
             测试连接
           </NButton>
-          <span v-if="testResult" class="test-result" :class="{ bad: !testResult.ok }">
+          <!-- 提示可能很长（工具多 + 令牌来源），截断显示，悬停看全文 -->
+          <NTooltip v-if="testResult" trigger="hover" placement="top">
+            <template #trigger>
+              <span class="test-result" :class="{ bad: !testResult.ok }">
+                {{ testResult.text }}
+              </span>
+            </template>
             {{ testResult.text }}
-          </span>
+          </NTooltip>
         </div>
-        <NSpace justify="end">
+        <NSpace class="foot-right" justify="end">
           <NButton size="small" @click="emit('close')">取消</NButton>
           <NButton size="small" type="primary" :disabled="!valid" @click="submit">保存</NButton>
         </NSpace>
@@ -666,10 +685,24 @@ const submit = (): void => {
   display: flex;
   align-items: center;
   gap: 10px;
+  /* 自己可以被压缩，提示长了只压它自己，不压右边的按钮 */
+  flex: 1 1 auto;
   min-width: 0;
 }
 
+/* 按钮不参与压缩 */
+.test-btn {
+  flex-shrink: 0;
+}
+
+/* 右边的按钮组不参与压缩 */
+.foot-right {
+  flex-shrink: 0;
+}
+
 .test-result {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   font-size: 12px;
   color: var(--c-success);
