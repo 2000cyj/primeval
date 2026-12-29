@@ -2,11 +2,13 @@
 import { computed, onMounted, ref } from 'vue'
 import { NButton, NIcon, NInput, NModal, NProgress, NSelect, NTooltip, useMessage } from 'naive-ui'
 import {
+  ArrowUpRight,
   Copy,
   Download,
   Eye,
   EyeOff,
   FolderOpen,
+  Github,
   Info,
   RotateCcw,
   Save,
@@ -27,6 +29,7 @@ import {
 } from '@/api/proxy'
 import { getCliStatus, installCli, type CliStatus } from '@/api/cli'
 import { getSoftwareSettings, saveSoftwareSettings } from '@/api/software'
+import { openExternal } from '@/api/extensions'
 import { open } from '@tauri-apps/plugin-dialog'
 import {
   createAutoBackup,
@@ -47,6 +50,22 @@ import BackupExportModal from '@/components/BackupExportModal.vue'
 import BackupImportModal from '@/components/BackupImportModal.vue'
 
 const message = useMessage()
+
+/** 开源仓库地址 —— 跟后端 `updater.rs` 的 REPO_OWNER / REPO_NAME 对齐。 */
+const REPO_URL = 'https://github.com/2000cyj/primeval'
+
+/**
+ * 在系统浏览器里打开开源仓库。
+ *
+ * 走 Tauri 命令而不是 `<a target="_blank">` —— 桌面端 webview 会拦掉普通链接。
+ */
+const openRepo = async (): Promise<void> => {
+  try {
+    await openExternal(REPO_URL)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
 
 /**
  * 应用更新状态。
@@ -502,6 +521,14 @@ onMounted(load)
         <h1 class="page-title">系统设置</h1>
         <p class="page-sub">应用信息与版本更新</p>
       </div>
+
+      <NButton class="repo-btn" size="small" @click="openRepo">
+        <span class="repo-btn-inner">
+          <NIcon :size="15"><Github /></NIcon>
+          <span>GitHub 开源仓库</span>
+          <NIcon class="repo-btn-arrow" :size="13"><ArrowUpRight /></NIcon>
+        </span>
+      </NButton>
     </header>
 
     <div class="card">
@@ -1001,7 +1028,28 @@ onMounted(load)
 }
 
 .page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
   margin-bottom: 16px;
+}
+
+/* GitHub 开源仓库 —— 右上角一个白底小按钮，图标 + 文字 + 外链箭头 */
+.repo-btn {
+  border-radius: 8px;
+}
+
+.repo-btn-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 外链箭头：跟文字拉开一点距离，像个单独的小出口 */
+.repo-btn-arrow {
+  margin-left: 8px;
+  opacity: 0.6;
 }
 
 .page-title {
