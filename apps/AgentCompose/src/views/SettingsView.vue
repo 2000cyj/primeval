@@ -26,6 +26,8 @@ import {
   type ProxyInfo,
 } from '@/api/proxy'
 import { getCliStatus, installCli, type CliStatus } from '@/api/cli'
+import { getSoftwareSettings, saveSoftwareSettings } from '@/api/software'
+import { open } from '@tauri-apps/plugin-dialog'
 import {
   createAutoBackup,
   deleteAutoBackup,
@@ -356,11 +358,58 @@ const installCliNow = async (): Promise<void> => {
   }
 }
 
+// ── 软件源 ──
+
+/** 软件源的默认安装目录 */
+const softwareInstallDir = ref('')
+/** 正在保存 */
+const softwareSaving = ref(false)
+
+const loadSoftwareSettings = async (): Promise<void> => {
+  try {
+    const settings = await getSoftwareSettings()
+    softwareInstallDir.value = settings.installDir
+  } catch (reason) {
+    message.error(String(reason))
+  }
+}
+
+const saveSoftwareInstallDir = async (): Promise<void> => {
+  softwareSaving.value = true
+  try {
+    const settings = await saveSoftwareSettings({ installDir: softwareInstallDir.value.trim() })
+    softwareInstallDir.value = settings.installDir
+    message.success('已保存')
+  } catch (reason) {
+    message.error(String(reason))
+  } finally {
+    softwareSaving.value = false
+  }
+}
+
+/** 弹系统文件夹选器，选完直接存 */
+const pickInstallDir = async (): Promise<void> => {
+  try {
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      defaultPath: softwareInstallDir.value || undefined,
+    })
+    if (typeof picked !== 'string' || !picked) return
+    softwareInstallDir.value = picked
+    await saveSoftwareInstallDir()
+  } catch (reason) {
+    message.error(String(reason))
+  }
+}
+
 const load = async () => {
   // 当前版本（编译期常量 + 后端确认）
   await loadCurrentVersion()
   // 备份列表与设置
   await loadBackups()
+  // 软件源设置
+  await loadSoftwareSettings()
   try {
     cli.value = await getCliStatus()
   } catch {
@@ -622,6 +671,38 @@ onMounted(load)
                 </NIcon>
               </template>
               复制
+            </NButton>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <header class="section-head">
+        <h2 class="section-title">软件源</h2>
+        <p class="section-sub">
+          软件源的默认安装目录 —— 装的时候用 winget 的默认位置；这个目录只是查有没有装时的查找范围。
+        </p>
+      </header>
+
+      <div class="card">
+        <div class="field">
+          <label class="field-label" for="software-install-dir">默认安装目录</label>
+          <div class="field-row">
+            <NInput
+              id="software-install-dir"
+              v-model:value="softwareInstallDir"
+              class="mono"
+              placeholder="~/.agent-compose/software"
+              @keyup.enter="saveSoftwareInstallDir"
+            />
+            <NButton size="small" @click="pickInstallDir">
+              <template #icon>
+                <NIcon :size="14">
+                  <FolderOpen />
+                </NIcon>
+              </template>
+              浏览
             </NButton>
           </div>
         </div>

@@ -46,6 +46,14 @@ pub struct AppSettings {
     pub auto_backup_interval_hours: i64,
     /// 保留多少个自动备份（超出的从旧到新删掉）。
     pub backup_keep_count: usize,
+    /// 软件源的 GitHub 仓库（`owner/repo`）—— 打包版从这里读安装清单。
+    pub software_repo: Option<String>,
+    /// 软件源的目录 —— 相对项目根（开发版）/ 相对仓库根（打包版）。
+    pub software_path: String,
+    /// 软件源的分支（打包版）。
+    pub software_branch: String,
+    /// 软件源的默认安装目录 —— 没配置就用数据目录里的 `software`。
+    pub software_install_dir: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -54,6 +62,10 @@ impl Default for AppSettings {
             global_proxy_url: None,
             auto_backup_interval_hours: 24,
             backup_keep_count: 10,
+            software_repo: None,
+            software_path: "software/software.json".to_string(),
+            software_branch: "main".to_string(),
+            software_install_dir: None,
         }
     }
 }

@@ -32,6 +32,8 @@ serde_json = "1"
 reqwest = { version = "0.13", features = ["json", "socks"] }
 url = "2"
 tauri-plugin-dialog = "2.8.4"
+# 读注册表里的卸载程序 —— 手动装的软件靠它卸载。
+winreg = "0.56"
 flate2 = "1.1.11"
 chrono = { version = "0.4", features = ["clock"] }
 # 内嵌浏览器：连 agent-browser 的 WebSocket 流，拿视口帧。

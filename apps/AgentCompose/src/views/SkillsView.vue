@@ -551,7 +551,7 @@ const onDuplicated = (info: SkillInfo) => {
           从仓库添加
         </NButton>
         <FilterMenu v-model="filters" :groups="filterGroups" />
-        <HoverSearch v-model="query" placeholder="搜索名称或描述" :width="240" />
+        <HoverSearch v-model="query" placeholder="搜索名称或描述" :width="240" always />
         <NButton size="small" type="primary" @click="openCreate">
           <template #icon>
             <NIcon :size="14">

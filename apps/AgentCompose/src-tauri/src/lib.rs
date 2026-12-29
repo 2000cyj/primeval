@@ -16,6 +16,7 @@ mod paths;
 mod backup;
 mod proxy;
 mod skills;
+mod software;
 mod terminal;
 mod updater;
 mod wiki;
@@ -696,6 +697,11 @@ async fn mcp_authorize_server(app: AppHandle, id: String) -> Result<Value, Strin
 /// 交给系统默认浏览器最可靠。
 #[tauri::command]
 fn mcp_open_url(url: String) -> Result<(), String> {
+    open_external_url(&url)
+}
+
+/// 用系统默认浏览器打开一个网址（非命令版，供其它模块直接调用）。
+pub(crate) fn open_external_url(url: &str) -> Result<(), String> {
     // 只允许 http/https，避免被用来打开本地文件或执行任意程序
     let parsed = url::Url::parse(&url).map_err(|e| format!("网址不合法：{e}"))?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
@@ -718,7 +724,7 @@ fn mcp_open_url(url: String) -> Result<(), String> {
         // 整个 URL 原样交给系统。
         let mut cmd = agentspace_core::proc::command("rundll32");
         cmd.arg("url.dll,FileProtocolHandler")
-            .arg(&url)
+            .arg(url)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -729,7 +735,7 @@ fn mcp_open_url(url: String) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         agentspace_core::proc::command("xdg-open")
-            .arg(&url)
+            .arg(url)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1318,6 +1324,14 @@ pub fn run() {
             wiki::wiki_search,
             wiki::wiki_tags,
             wiki::wiki_publish_as_skill,
+            software::software_settings_get,
+            software::software_settings_set,
+            software::software_catalog,
+            software::software_install,
+            software::software_install_version,
+            software::software_uninstall,
+            software::software_install_tasks,
+            software::software_open_install_dir,
             custom_titlebar,
         ])
         .run(tauri::generate_context!())

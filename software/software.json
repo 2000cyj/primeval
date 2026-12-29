@@ -1,0 +1,183 @@
+[
+  {
+    "name": "Git",
+    "version": "2.56.1.2",
+    "description": "版本控制。开发必装。",
+    "packageId": "Git.Git",
+    "versions": [
+      "2.56.1.2",
+      "2.56.1",
+      "2.56.0.4",
+      "2.56.0.3",
+      "2.56.0.2",
+      "2.56.0",
+      "2.55.0.5",
+      "2.55.0.4",
+      "2.55.0.3",
+      "2.55.0.2",
+      "2.55.0",
+      "2.54.0"
+    ],
+    "exe": "git",
+    "verify": "verify/check.ps1"
+  },
+  {
+    "name": "Node.js LTS",
+    "version": "26.15.1",
+    "description": "前端和后端都能跑的 JavaScript 运行时。",
+    "packageId": "OpenJS.NodeJS.LTS",
+    "versions": ["26.15.1", "26.15.0", "26.14.0", "26.13.1", "26.13.0"],
+    "exe": "node",
+    "verify": "verify/check.ps1"
+  },
+  {
+    "name": "pnpm",
+    "version": "12.31.0",
+    "description": "Node 的包管理器。",
+    "npmPackage": "pnpm",
+    "versions": [
+      "12.31.0",
+      "12.30.1",
+      "12.30.0",
+      "12.29.0",
+      "12.28.0",
+      "12.27.0",
+      "12.26.0",
+      "12.25.1",
+      "12.25.0",
+      "12.24.0"
+    ],
+    "exe": "pnpm",
+    "verify": "verify/check.ps1"
+  },
+  {
+    "name": "7-Zip",
+    "version": "26.06",
+    "description": "解压缩工具。",
+    "packageId": "7zip.7zip",
+    "versions": [
+      "26.06",
+      "26.05",
+      "26.04",
+      "26.03",
+      "26.02",
+      "26.01",
+      "26.00",
+      "25.01",
+      "25.00",
+      "24.09",
+      "24.08"
+    ],
+    "exe": "7z",
+    "verify": "verify/check.ps1"
+  },
+  {
+    "name": "NVM for Windows",
+    "version": "1.2.2",
+    "description": "Node 版本管理器，装好几个 Node 随时切。",
+    "packageId": "CoreyButler.NVMforWindows",
+    "versions": ["1.2.2", "1.1.12", "1.1.11", "1.1.10", "1.1.9", "1.0.1"],
+    "exe": "nvm",
+    "source": "https://github.com/coreybutler/nvm-windows",
+    "verify": "verify/check.ps1"
+  },
+  {
+    "name": "OpenCodeReview",
+    "version": "1.15.4",
+    "description": "以 AI agent 为主导的代码审查工具。",
+    "npmPackage": "@alibaba-group/open-code-review",
+    "versions": [
+      "1.15.4",
+      "1.15.3",
+      "1.15.2",
+      "1.15.1",
+      "1.15.0",
+      "1.14.17",
+      "1.14.16",
+      "1.14.15",
+      "1.14.14",
+      "1.14.13"
+    ],
+    "exe": "ocr",
+    "source": "https://github.com/alibaba/open-code-review",
+    "verify": "verify/check.ps1"
+  },
+  {
+    "name": "Moltskin Browser",
+    "version": "1.0.20",
+    "description": "浏览器。装完自己开一次。",
+    "installCommand": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Invoke-WebRequest -Uri 'https://github.com/yushui2022/Moltskin-Browser/releases/download/v{version}/Moltskin-{version}-Setup-x64.exe' -OutFile $env:TEMP\\Moltskin-Setup.exe; Start-Process -FilePath $env:TEMP\\Moltskin-Setup.exe -Wait\"",
+    "versions": [
+      "1.0.20",
+      "1.0.19",
+      "1.0.18",
+      "1.0.17",
+      "1.0.16",
+      "1.0.15",
+      "1.0.14",
+      "1.0.13",
+      "1.0.12",
+      "1.0.11"
+    ],
+    "exe": "Moltskin",
+    "source": "https://github.com/yushui2022/Moltskin-Browser",
+    "verify": "verify/check.ps1"
+  },
+  {
+    "name": "Java (Eclipse Temurin JDK)",
+    "version": "21.0.13.102",
+    "description": "OpenJDK。开发用 Temurin 这套：免费、商用也没问题，8 / 17 / 21 都齐。",
+    "packageId": "EclipseAdoptium.Temurin.{major}.JDK",
+    "versions": [
+      "21.0.13.102",
+      "21.0.13.9",
+      "21.0.12.101",
+      "21.0.12.8",
+      "21.0.11.10",
+      "17.0.21.102",
+      "17.0.21.9",
+      "17.0.20.101",
+      "17.0.20.8",
+      "17.0.19.10",
+      "8.0.514.1",
+      "8.0.512.9",
+      "8.0.504.1",
+      "8.0.502.7",
+      "8.0.492.9"
+    ],
+    "exe": "java",
+    "source": "https://adoptium.net/",
+    "verify": "verify/java.ps1"
+  },
+  {
+    "name": "Python",
+    "version": "3.14.11",
+    "description": "Python 解释器。3.10 到 3.14 都在这一条里，选版本就装。",
+    "packageId": "Python.Python.{major}.{minor}",
+    "versions": [
+      "3.14.11",
+      "3.14.10",
+      "3.14.9",
+      "3.14.8",
+      "3.14.7",
+      "3.13.17",
+      "3.13.16",
+      "3.13.15",
+      "3.13.14",
+      "3.13.13",
+      "3.12.10",
+      "3.12.9",
+      "3.12.8",
+      "3.12.7",
+      "3.12.6",
+      "3.11.9",
+      "3.11.8",
+      "3.11.7",
+      "3.10.11",
+      "3.10.10",
+      "3.10.9"
+    ],
+    "exe": "python",
+    "verify": "verify/python.ps1"
+  }
+]

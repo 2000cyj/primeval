@@ -5,7 +5,7 @@
  * 默认只显示一个放大镜图标（省地方），鼠标移上去或点进去才展开成完整输入框。
  * 展开状态下用 :focus-within 保持，键盘 Tab 进来也能用。
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { NIcon, NInput } from 'naive-ui'
 import { Search } from 'lucide-vue-next'
 
@@ -17,8 +17,10 @@ const props = withDefaults(
     placeholder?: string
     /** 展开后的宽度 */
     width?: number
+    /** 一直显示完整搜索框（不靠悬停展开） */
+    always?: boolean
   }>(),
-  { placeholder: '搜索', width: 200 },
+  { placeholder: '搜索', width: 200, always: false },
 )
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -36,12 +38,15 @@ const onEnter = (): void => {
 const onLeave = (): void => {
   if (!focused.value) open.value = false
 }
+
+/** 是否展开（always 时一直展开） */
+const isOpen = computed(() => props.always || open.value)
 </script>
 
 <template>
   <div
     class="hover-search"
-    :class="{ open }"
+    :class="{ open: isOpen }"
     :style="{ '--search-width': `${props.width}px` }"
     @mouseenter="onEnter"
     @mouseleave="onLeave"
@@ -52,7 +57,7 @@ const onLeave = (): void => {
       :value="props.modelValue"
       size="small"
       clearable
-      :placeholder="open ? props.placeholder : ''"
+      :placeholder="isOpen ? props.placeholder : ''"
       @update:value="emit('update:modelValue', $event)"
     >
       <template #prefix>

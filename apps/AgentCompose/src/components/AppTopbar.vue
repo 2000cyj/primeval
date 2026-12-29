@@ -1,7 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { NButton, NIcon, NPopover, NTooltip, useMessage } from 'naive-ui'
-import { Bell, CircleAlert, CircleCheck, CircleHelp, Loader2, RefreshCw, X } from 'lucide-vue-next'
+import {
+  Bell,
+  CircleAlert,
+  CircleCheck,
+  CircleHelp,
+  Loader2,
+  Package,
+  RefreshCw,
+  X,
+} from 'lucide-vue-next'
 import { useNotifications } from '@/composables/useNotifications'
 import { useWindowChrome } from '@/composables/useWindowChrome'
 import { useHelpCenter } from '@/composables/useHelpCenter'
@@ -9,6 +18,7 @@ import { scanAgents, agentScanning } from '@/api/agents'
 import { requestMcpReload } from '@/api/mcp'
 import { requestSkillReload } from '@/api/skills'
 import HelpModal from '@/components/HelpModal.vue'
+import SoftwareDrawer from '@/components/SoftwareDrawer.vue'
 import WindowControls from '@/components/WindowControls.vue'
 import { formatDateTime } from '@/utils/datetime'
 
@@ -23,6 +33,9 @@ const { enabled: customChrome } = useWindowChrome()
  * 共享状态 —— 右下角更新提醒点开的时候也是开这个（见 `@/composables/useHelpCenter`）。
  */
 const { helpOpen, openHelp } = useHelpCenter()
+
+/** 「软件源」抽屉开没开 */
+const softwareOpen = ref(false)
 
 /** 消息提示 */
 const message = useMessage()
@@ -168,7 +181,23 @@ const timeText = (timestamp: number): string => formatDateTime(timestamp)
       通知
     </NTooltip>
 
+    <!--
+      软件源：读清单目录里的 json，列可安装的软件。
+      放在顶栏右边 —— 跟帮助、刷新一样是全局动作，不属于某个页面。
+    -->
+    <NButton size="small" secondary class="software-btn" @click="softwareOpen = true">
+      <template #icon>
+        <NIcon :size="14">
+          <Package />
+        </NIcon>
+      </template>
+      软件源
+    </NButton>
+
     <HelpModal v-model:show="helpOpen" />
+
+    <!-- 软件源抽屉 -->
+    <SoftwareDrawer :show="softwareOpen" @close="softwareOpen = false" />
 
     <!-- 窗口按钮贴窗口右边：跟系统标题栏一个位置 -->
     <WindowControls v-if="customChrome" />
@@ -198,6 +227,11 @@ const timeText = (timestamp: number): string => formatDateTime(timestamp)
 /* 铃铛 + 角标 */
 .bell {
   position: relative;
+}
+
+/* 软件源：文字按钮 —— 跟旁边几个纯图标按钮留点缝 */
+.software-btn {
+  margin-right: 6px;
 }
 
 .badge {
