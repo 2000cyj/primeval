@@ -9,7 +9,6 @@ import {
 } from 'naive-ui'
 import AppSidebar, { type ViewKey } from '@/components/AppSidebar.vue'
 import AppTopbar from '@/components/AppTopbar.vue'
-import UpdateNotifier from '@/components/UpdateNotifier.vue'
 import SkillsView from '@/views/SkillsView.vue'
 import SkillEditorView from '@/views/SkillEditorView.vue'
 import McpView from '@/views/McpView.vue'
@@ -310,9 +309,7 @@ onBeforeUnmount(() => {
     <NGlobalStyle />
     <NMessageProvider>
       <!--
-        通知容器 —— 右下角的弹窗（更新提醒那些）。
-        必须在 UpdateNotifier 外面：它靠 inject 拿弹窗 API。
-
+        通知容器 —— 右下角的弹窗。
         placement 显式写成 bottom-right —— naive-ui 默认是 top-right。
       -->
       <NNotificationProvider placement="bottom-right" :max="3">
@@ -428,9 +425,6 @@ onBeforeUnmount(() => {
             </div>
           </main>
         </div>
-
-        <!-- 更新提醒：启动时后台查一次，有新版本就弹一下 -->
-        <UpdateNotifier />
       </NNotificationProvider>
     </NMessageProvider>
   </NConfigProvider>

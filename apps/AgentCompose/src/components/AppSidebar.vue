@@ -15,6 +15,7 @@ import {
 } from 'lucide-vue-next'
 import { agentScan } from '@/api/agents'
 import { useSidebar } from '@/composables/useSidebar'
+import AppUpdate from '@/components/AppUpdate.vue'
 import PiGlyph from '@/components/PiGlyph.vue'
 import agentspaceLogo from '@/assets/agentspace-logo.png'
 
@@ -123,6 +124,15 @@ const detectedCount = computed(
         {{ item.label }}
       </NTooltip>
     </nav>
+
+    <!--
+      版本提示：左下角一行 —— 有新版本时变成「发现新版本」+ 新版本号，
+      并弹窗问要不要更新（见 `AppUpdate`）。
+      放在横线**上面** —— 横线是「系统设置」那一段的开始，版本提示不算设置。
+    -->
+    <div class="rail-update">
+      <AppUpdate />
+    </div>
 
     <div class="rail-foot">
       <NTooltip trigger="hover" placement="right" :disabled="!collapsed">
@@ -286,9 +296,20 @@ const detectedCount = computed(
 }
 
 .rail-foot {
-  margin-top: auto;
+  margin-top: 0;
   padding-top: 8px;
   border-top: 1px solid rgba(28, 28, 26, 0.1);
+}
+
+/*
+ * 版本提示那行 —— 贴着横线（也就是横线的上面）。
+ *
+ * `margin-top: auto` 把整块推到下面；横线自己不再往上撑空，
+ * 否则空隙会跑到版本提示和横线中间去。
+ */
+.rail-update {
+  margin-top: auto;
+  padding-top: 8px;
 }
 
 /*
