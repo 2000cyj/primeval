@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { NButton, NIcon, NModal, NSpace, useMessage } from 'naive-ui'
-import { Plus } from 'lucide-vue-next'
+import { Download, Plus, Upload } from 'lucide-vue-next'
 import { agentIcons } from '@/data/agentIcons'
 import { useCreatedAgents, type CreatedAgent } from '@/data/createdAgents'
 import AgentRunMenu, { type AgentRunMenuAction } from '@/components/AgentRunMenu.vue'
+import BackupExportModal from '@/components/BackupExportModal.vue'
+import BackupImportModal from '@/components/BackupImportModal.vue'
 import HoverSearch from '@/components/HoverSearch.vue'
 import EllipsisText from '@/components/EllipsisText.vue'
 import { formatRelativeTime } from '@/utils/datetime'
@@ -33,6 +35,12 @@ const visibleRuns = computed(() => {
 
 /** 待删除的实例 */
 const deleteTarget = ref<CreatedAgent | null>(null)
+
+/** 导出弹窗开没开 */
+const exportOpen = ref(false)
+
+/** 导入弹窗开没开 */
+const importOpen = ref(false)
 
 const onRowAction = (action: AgentRunMenuAction, agentName: string) => {
   if (action === 'copy') {
@@ -71,7 +79,23 @@ const confirmDelete = async () => {
         <p class="page-sub">{{ createdAgents.length }} 个智能体，可绑定能力后交给智能体执行</p>
       </div>
       <NSpace :size="8">
-        <HoverSearch v-model="query" placeholder="搜索名称或能力" :width="240" />
+        <HoverSearch v-model="query" placeholder="搜索名称或能力" :width="240" always />
+        <NButton size="small" @click="exportOpen = true">
+          <template #icon>
+            <NIcon :size="14">
+              <Download />
+            </NIcon>
+          </template>
+          导出
+        </NButton>
+        <NButton size="small" @click="importOpen = true">
+          <template #icon>
+            <NIcon :size="14">
+              <Upload />
+            </NIcon>
+          </template>
+          导入
+        </NButton>
         <NButton size="small" type="primary" @click="emit('create')">
           <template #icon>
             <NIcon :size="14">
@@ -157,6 +181,10 @@ const confirmDelete = async () => {
         <NButton size="small" type="error" @click="confirmDelete">删除</NButton>
       </div>
     </NModal>
+
+    <!-- 导出 / 导入：复用设置页那套备份弹窗（勾智能体 → zip → 选目录保存） -->
+    <BackupExportModal :show="exportOpen" @close="exportOpen = false" />
+    <BackupImportModal :show="importOpen" @close="importOpen = false" />
   </section>
 </template>
 

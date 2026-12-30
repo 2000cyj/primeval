@@ -43,6 +43,9 @@ const noticeMock = vi.hoisted(() => ({
 }))
 
 vi.mock('@/composables/useNotifications', () => ({
+  // 导入完成后会走全局刷新 —— 它会调 scanAgents()，
+  // 而 scanAgents() 要问「有没有操作在跑」。
+  hasRunningOp: () => false,
   useNotifications: () => ({
     start: noticeMock.start,
     finish: noticeMock.finish,
@@ -96,6 +99,8 @@ const mountModal = async () => {
   invokeMock.mockImplementation((command: string) => {
     if (command === 'backup_inspect') return Promise.resolve(report)
     if (command === 'backup_import') return Promise.resolve('import-0')
+    // 导入完成后会走全局刷新，其中包含扫本机 CLI —— 得给个数组
+    if (command === 'agents_scan') return Promise.resolve([])
     return Promise.resolve(null)
   })
   openMock.mockResolvedValue('C:/tmp/AgentSpace-export.zip')

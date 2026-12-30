@@ -16,8 +16,7 @@ import {
   type BackupImportResult,
 } from '@/api/backup'
 import { useNotifications } from '@/composables/useNotifications'
-import { bumpMcp, bumpSkills, bumpWiki } from '@/data/dataRevision'
-
+import { refreshAllData } from '@/data/globalRefresh'
 /**
  * 导入弹窗：选一个导出的 zip → 看冲突 → 决定哪些要覆盖 → 导入。
  *
@@ -252,7 +251,7 @@ const doImport = async (): Promise<void> => {
     })
     const unlistenDone = await onBackupImportDone((done) => {
       if (done.taskId !== taskId.value) return
-      onImportDone(done)
+      void onImportDone(done)
     })
     // 记下取消函数 —— 换个包/重开弹窗时要把旧的订阅收掉，
     // 否则旧任务的进度会串到新任务上。
@@ -277,11 +276,11 @@ const doImport = async (): Promise<void> => {
 }
 
 /** 导入结束（后端推的）。 */
-const onImportDone = (done: {
+const onImportDone = async (done: {
   taskId: string
   result?: BackupImportResult
   error?: string
-}): void => {
+}): Promise<void> => {
   running.value = false
   if (done.error) {
     message.error(`导入失败：${done.error}`)
@@ -303,11 +302,10 @@ const onImportDone = (done: {
     (done.result?.skipped.skills ?? 0) +
     (done.result?.skipped.mcpServers ?? 0) +
     (done.result?.skipped.extensions ?? 0)
-  // 告诉别的页面「数据变了」——
-  // 它们被 KeepAlive 缓存着，切回去时不会重新挂载，得靠这个信号才知道要重载。
-  if ((imported?.skills ?? 0) > 0) bumpSkills()
-  if ((imported?.mcpServers ?? 0) > 0) bumpMcp()
-  if ((imported?.wiki ?? 0) > 0) bumpWiki()
+  // 导入的数据落到各处（智能体 / Skills / MCP / 扩展 / Wiki）——
+  // 全局刷一遍，让所有页面（它们被 KeepAlive 缓存着）都看到新数据。
+  // 刷新的失败不影响导入结果：东西已经进去了。
+  await refreshAllData().catch(() => undefined)
   const detail = `导入 ${total} 项，跳过 ${skipped} 项`
   finishNotice(noticeId.value, 'success', {
     title: '导入完成',

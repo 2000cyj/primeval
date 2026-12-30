@@ -15,6 +15,15 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: invokeMock,
 }))
 
+// 备份弹窗用到的事件订阅与文件选择框 —— 这里不测后端，只测入口在不在
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn().mockResolvedValue(() => undefined),
+}))
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({
+  open: vi.fn().mockResolvedValue(null),
+}))
+
 /** 落盘模拟：一个数组当磁盘 */
 const disk: CreatedAgentRecord[] = []
 
@@ -33,6 +42,22 @@ const stub = (): void => {
   invokeMock.mockImplementation((command: string, payload?: unknown) => {
     if (command === 'mcp_list_servers') return Promise.resolve([])
     if (command === 'created_agents_list') return Promise.resolve([...disk])
+    if (command === 'backup_inventory') {
+      return Promise.resolve({
+        agents: disk.map((item) => ({
+          id: item.id,
+          name: item.name,
+          description: item.description,
+          skills: item.skills,
+          mcpServers: item.mcpServers,
+          extensions: [],
+        })),
+        skills: [],
+        mcpServers: [],
+        extensions: [],
+        wikiPages: [],
+      })
+    }
     if (command === 'created_agents_save') {
       const agent = (payload as { agent: CreatedAgentRecord }).agent
       const index = disk.findIndex((item) => item.id === agent.id)
@@ -119,6 +144,16 @@ describe('智能体页', () => {
     expect(wrapper.text()).toContain('0 个 MCP')
   })
 
+  it('搜索框一直展开，不用鼠标移上去才显示', async () => {
+    stub()
+    await createAgent({ name: '可搜索的智能体' })
+
+    const wrapper = await mountView()
+
+    // `always` 时根节点一直带 open —— 不用靠 mouseenter 展开
+    expect(wrapper.find('.hover-search.open').exists()).toBe(true)
+  })
+
   it('点数据行进入编辑页', async () => {
     stub()
     const created = await createAgent({ name: '可编辑的智能体' })
@@ -130,5 +165,28 @@ describe('智能体页', () => {
     const emitted = wrapper.findComponent(AgentRunsView).emitted('edit')
     expect(emitted).toBeTruthy()
     expect(emitted?.[0]?.[0]).toBe(created.id)
+  })
+
+  it('有导入导出入口，点了能打开对应的弹窗', async () => {
+    stub()
+    await createAgent({ name: '可导入导出的智能体' })
+
+    const wrapper = await mountView()
+
+    const buttonOf = (text: string) =>
+      wrapper.findAll('button').find((button) => button.text().includes(text))
+
+    expect(buttonOf('导出')).toBeTruthy()
+    expect(buttonOf('导入')).toBeTruthy()
+
+    buttonOf('导出')?.trigger('click')
+    await flushPromises()
+    await wrapper.vm.$nextTick()
+    expect(document.body.textContent).toContain('导出数据')
+
+    buttonOf('导入')?.trigger('click')
+    await flushPromises()
+    await wrapper.vm.$nextTick()
+    expect(document.body.textContent).toContain('选择导出的 zip 文件')
   })
 })

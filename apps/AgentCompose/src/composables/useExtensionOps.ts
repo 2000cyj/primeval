@@ -19,6 +19,16 @@ export const setExtensionDoneHandler = (handler: (() => void | Promise<void>) | 
   doneHandler = handler
 }
 
+/**
+ * 通知「扩展数据变了」—— 全局刷新时用。
+ *
+ * 扩展页装的是自己注册的那个 handler，这里只是把它叫醒。
+ * 扩展页没打开过的话 handler 是空的，什么都不做（也不该做）。
+ */
+export const notifyExtensionsChanged = (): void => {
+  void doneHandler?.()
+}
+
 export const useExtensionOps = () => {
   const { notices, start, finish, setAction } = useNotifications()
 
