@@ -39,6 +39,8 @@ export interface SkillInfo {
   updatedAtMs: number
   /** 目录内的文件数（含 SKILL.md） */
   fileCount: number
+  /** 绑定的类型（agent 命令名，如 `pi`）；旧数据由后端补成 `['pi']` */
+  agents: string[]
 }
 
 /** 运行时里已装好、可以提升到 Skill 仓库的 skill */
@@ -125,6 +127,7 @@ export const SKILL_COMMANDS = {
   importRuntime: 'skills_import_runtime',
   remove: 'skills_remove',
   setEnabled: 'skills_set_enabled',
+  setAgents: 'skills_set_agents',
   refresh: 'skills_refresh',
   read: 'skills_read',
   update: 'skills_update',
@@ -212,6 +215,15 @@ export async function setSkillEnabled(name: string, enabled: boolean): Promise<v
     await invoke(SKILL_COMMANDS.setEnabled, { name, enabled })
   } catch (error) {
     throw fail('更新 skill 状态', error)
+  }
+}
+
+/** 设置 skill 绑定的类型（agent 命令名，可多个） */
+export async function setSkillAgents(name: string, agents: string[]): Promise<SkillInfo> {
+  try {
+    return await invoke<SkillInfo>(SKILL_COMMANDS.setAgents, { name, agents })
+  } catch (error) {
+    throw fail('更新 skill 类型', error)
   }
 }
 

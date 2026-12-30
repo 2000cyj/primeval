@@ -13,6 +13,11 @@ import ToolboxIcon from '@/components/ToolboxIcon.vue'
  *
  * 新建向导的第二步与编辑页共用这一份 —— 两边字段一样，就不该抄两遍。
  */
+const props = defineProps<{
+  /** 选定的运行时 agent（command）；传了则 skill 选择器只列绑定到它的 skill */
+  agent?: string | null
+}>()
+
 const name = defineModel<string>('name', { required: true })
 const description = defineModel<string>('description', { required: true })
 const instruction = defineModel<string>('instruction', { required: true })
@@ -122,6 +127,7 @@ const descriptionMax = 255
   <SkillPickerModal
     :show="showSkillPicker"
     :selected="skills"
+    :agent="props.agent ?? null"
     @update:selected="skills = $event"
     @close="showSkillPicker = false"
   />

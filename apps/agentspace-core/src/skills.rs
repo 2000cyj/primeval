@@ -64,6 +64,8 @@ pub struct SkillInfo {
     pub updated_at_ms: u64,
     /// 目录内的文件数（含 SKILL.md）。
     pub file_count: usize,
+    /// 绑定的类型（agent 命令名，如 `pi`）。旧数据没有这个字段 → `["pi"]`。
+    pub agents: Vec<String>,
 }
 
 /// 运行时里已装好、可以提升到 Skill 仓库的 skill。
@@ -497,7 +499,7 @@ fn write_skill(
     }
 
     // 来源信息存在 sidecar 里：不动 SKILL.md 的 frontmatter。
-    let meta = json!({ "source": source, "name": name, "enabled": true });
+    let meta = json!({ "source": source, "name": name, "enabled": true, "agents": default_agents() });
     let _ = fs::write(
         dir.join(SOURCE_FILE),
         serde_json::to_vec_pretty(&meta).unwrap_or_default(),
@@ -514,6 +516,7 @@ fn write_skill(
         refreshable: false,
         updated_at_ms,
         file_count: files.len(),
+        agents: default_agents(),
     })
 }
 
@@ -824,6 +827,32 @@ fn read_meta(dir: &Path) -> serde_json::Value {
         .unwrap_or_else(|| json!({}))
 }
 
+/// 旧 skill 的默认类型：都归 Pi。
+fn default_agents() -> Vec<String> {
+    vec!["pi".to_string()]
+}
+
+/// 读 sidecar 里的类型；没写或为空都按旧数据算（默认 Pi）。
+fn meta_agents(meta: &serde_json::Value) -> Vec<String> {
+    let list: Vec<String> = meta
+        .get("agents")
+        .and_then(|value| value.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str())
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if list.is_empty() {
+        default_agents()
+    } else {
+        list
+    }
+}
+
 /// 某个 skill 是不是启用着。
 ///
 /// **停用的 skill 不该被装进项目** —— 用户在 skills 页把它关了，
@@ -1074,10 +1103,45 @@ pub fn skills_list(paths: &Paths) -> Result<Vec<SkillInfo>, String> {
             refreshable: is_refreshable(&dir),
             updated_at_ms: file_modified_ms(&skill_md),
             file_count,
+            agents: meta_agents(&meta),
         });
     }
     out.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
     Ok(out)
+}
+
+/// 设置 skill 绑定的类型（agent 命令名，一个 skill 可绑定多个）。
+pub fn skills_set_agents(
+    paths: &Paths,
+    name: String,
+    agents: Vec<String>,
+) -> Result<SkillInfo, String> {
+    let dir = paths.skills_root().join(sanitize_skill_name(&name));
+    if !dir.join("SKILL.md").is_file() {
+        return Err(format!("找不到 skill：{name}"));
+    }
+    let mut cleaned: Vec<String> = Vec::new();
+    for item in agents {
+        let item = item.trim().to_string();
+        if item.is_empty() || cleaned.contains(&item) {
+            continue;
+        }
+        cleaned.push(item);
+    }
+    if cleaned.is_empty() {
+        return Err("至少选择一个类型（agent）".to_string());
+    }
+    let mut meta = read_meta(&dir);
+    if !meta.is_object() {
+        meta = json!({});
+    }
+    meta["agents"] = json!(cleaned);
+    write_meta(&dir, &meta)?;
+    let dir_text = dir.to_string_lossy().to_string();
+    skills_list(paths)?
+        .into_iter()
+        .find(|item| item.path == dir_text)
+        .ok_or_else(|| format!("找不到 skill：{name}"))
 }
 
 /// 手动创建 skill。
@@ -1668,6 +1732,7 @@ pub async fn skills_refresh(paths: &Paths, name: String) -> Result<SkillInfo, St
         file_count: fs::read_dir(&dir)
             .map(|list| list.flatten().count())
             .unwrap_or(0),
+        agents: meta_agents(&meta),
     })
 }
 
@@ -2077,6 +2142,7 @@ pub fn skills_update(
         file_count: fs::read_dir(&target_dir)
             .map(|list| list.flatten().count())
             .unwrap_or(0),
+        agents: meta_agents(&meta),
     })
 }
 
@@ -2103,8 +2169,9 @@ pub fn skills_duplicate(paths: &Paths, name: String, new_name: String) -> Result
     fs::write(target_dir.join("SKILL.md"), rendered.as_bytes())
         .map_err(|e| format!("写入 SKILL.md 失败：{e}"))?;
 
-    // sidecar 重新生成：副本的来源是「复制」。
-    let meta = json!({ "source": "duplicate", "name": new_name, "enabled": true });
+    // sidecar 重新生成：副本的来源是「复制」，类型跟着源走。
+    let source_agents = meta_agents(&read_meta(&dir));
+    let meta = json!({ "source": "duplicate", "name": new_name, "enabled": true, "agents": source_agents });
     let _ = fs::write(
         target_dir.join(SOURCE_FILE),
         serde_json::to_vec_pretty(&meta).unwrap_or_default(),
@@ -2122,6 +2189,7 @@ pub fn skills_duplicate(paths: &Paths, name: String, new_name: String) -> Result
         file_count: fs::read_dir(&target_dir)
             .map(|list| list.flatten().count())
             .unwrap_or(0),
+        agents: meta_agents(&meta),
     })
 }
 

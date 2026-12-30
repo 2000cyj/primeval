@@ -17,6 +17,8 @@ const props = defineProps<{
   show: boolean
   /** 已选中的 skill（相对路径引用，如 `skills/knowledge-base`） */
   selected: string[]
+  /** 当前选定的运行时 agent（command）；传了则只列绑定到它的 skill */
+  agent?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -43,11 +45,13 @@ const load = async () => {
 }
 
 const visibleSkills = computed(() => {
+  const agent = props.agent
+  const scoped = agent
+    ? skills.value.filter((skill) => (skill.agents ?? []).includes(agent))
+    : skills.value
   const word = keyword.value.trim().toLowerCase()
-  if (!word) return skills.value
-  return skills.value.filter((skill) =>
-    `${skill.name}${skill.description}`.toLowerCase().includes(word),
-  )
+  if (!word) return scoped
+  return scoped.filter((skill) => `${skill.name}${skill.description}`.toLowerCase().includes(word))
 })
 
 /** skill 的来源（手动 / URL / 本地 / 运行时） */
@@ -177,7 +181,13 @@ watch(
       </li>
       <li v-if="loading" class="skill-empty">正在读取 skills…</li>
       <li v-else-if="!visibleSkills.length" class="skill-empty">
-        {{ skills.length ? '没有匹配的结果' : '还没有 skill —— 先去 Skills 页添加' }}
+        {{
+          skills.length
+            ? props.agent && !keyword.trim()
+              ? '这个 agent 还没有绑定任何 skill —— 先去 Skills 页添加或调整类型'
+              : '没有匹配的结果'
+            : '还没有 skill —— 先去 Skills 页添加'
+        }}
       </li>
     </ul>
 

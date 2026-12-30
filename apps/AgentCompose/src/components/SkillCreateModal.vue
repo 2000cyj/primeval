@@ -26,11 +26,14 @@ import {
   listRuntimeSkills,
   parseRepoUrl,
   pickSource,
+  setSkillAgents,
   type DiscoveredSkill,
   type RuntimeSkillInfo,
   type SkillInfo,
 } from '@/api/skills'
 import EllipsisText from '@/components/EllipsisText.vue'
+import { agentScan, scanAgents } from '@/api/agents'
+import { agentIconBgOf, agentIconOf, agentNameOf } from '@/data/agentIcons'
 
 export type CreateMethod = 'manual' | 'local' | 'url' | 'runtime' | 'github'
 
@@ -165,6 +168,7 @@ const submitRepo = async () => {
     error.value = '请至少选一个 skill'
     return
   }
+  if (!ensureAgentTypes()) return
   if (busy.value) return
   busy.value = true
   error.value = ''
@@ -175,7 +179,8 @@ const submitRepo = async () => {
       selectedRepoSkills.value,
     )
     if (items.length > 0) {
-      emit('created', items[0]!)
+      const saved = await Promise.all(items.map(applyAgentTypes))
+      emit('created', saved[0]!)
       visible.value = false
     }
   } catch (err) {
@@ -183,6 +188,72 @@ const submitRepo = async () => {
   } finally {
     busy.value = false
   }
+}
+
+/** 类型（绑定的 agent 命令名，可多选）；旧数据默认 pi */
+const agentTypes = ref<string[]>(['pi'])
+const agentQuery = ref('')
+const agentOptions = ref<{ label: string; value: string; icon: string }[]>([])
+const agentsLoading = ref(false)
+
+/** 拉可选的 agent 类型（同工具箱那份扫描结果，没扫过才真去扫） */
+const loadAgentOptions = async () => {
+  if (agentOptions.value.length) return
+  agentsLoading.value = true
+  try {
+    const list = agentScan.value.length ? agentScan.value : await scanAgents()
+    agentOptions.value = list
+      .filter((agent) => agent.kind !== 'tool')
+      .sort((a, b) => Number(b.installed) - Number(a.installed) || a.name.localeCompare(b.name))
+      .map((agent) => ({
+        label: agent.name,
+        value: agent.command,
+        icon: agentIconOf(agent.command),
+      }))
+  } catch {
+    agentOptions.value = []
+  } finally {
+    agentsLoading.value = false
+  }
+  if (!agentOptions.value.some((option) => option.value === 'pi')) {
+    agentOptions.value = [
+      { label: agentNameOf('pi'), value: 'pi', icon: agentIconOf('pi') },
+      ...agentOptions.value,
+    ]
+  }
+}
+
+/** 按搜索词筛可选类型 */
+const filteredAgentOptions = computed(() => {
+  const word = agentQuery.value.trim().toLowerCase()
+  if (!word) return agentOptions.value
+  return agentOptions.value.filter((option) =>
+    `${option.label}${option.value}`.toLowerCase().includes(word),
+  )
+})
+
+/** 切一个类型（可多选） */
+const toggleAgentType = (value: string) => {
+  agentTypes.value = agentTypes.value.includes(value)
+    ? agentTypes.value.filter((item) => item !== value)
+    : [...agentTypes.value, value]
+  error.value = ''
+}
+
+/** 类型必填：没选就在创建前拦下，别白建一个 skill */
+const ensureAgentTypes = (): boolean => {
+  if (agentTypes.value.length) return true
+  error.value = '请至少选择一个类型（agent）'
+  return false
+}
+
+/** 创建完一个 skill 后把选中的类型写进去 */
+const applyAgentTypes = async (skill: SkillInfo): Promise<SkillInfo> => {
+  const agents = [...agentTypes.value]
+  if (!agents.length) {
+    throw new Error('请至少选择一个类型（agent）')
+  }
+  return await setSkillAgents(skill.name, agents)
 }
 
 /** 按搜索词过滤（名称 / 描述 / 运行时） */
@@ -259,11 +330,14 @@ const resetForms = () => {
   selectedRepoSkills.value = []
   repoQuery.value = ''
   repoUrlError.value = ''
+  agentTypes.value = ['pi']
+  agentQuery.value = ''
   error.value = ''
 }
 
 /** 进入运行时方式时拉一次候选列表 */
 watch(step, (current) => {
+  if (current !== 'chooser') void loadAgentOptions()
   if (current === 'runtime' && runtimeSkills.value.length === 0) void loadRuntimeSkills()
 })
 
@@ -286,6 +360,7 @@ watch(
     if (!show) return
     resetForms()
     step.value = props.initialMethod ?? 'chooser'
+    if (step.value !== 'chooser') void loadAgentOptions()
     if (step.value === 'runtime') void loadRuntimeSkills()
   },
   { immediate: true },
@@ -294,6 +369,7 @@ watch(
 const choose = (method: CreateMethod) => {
   step.value = method
   error.value = ''
+  void loadAgentOptions()
   if (method === 'runtime') void loadRuntimeSkills()
 }
 
@@ -310,11 +386,13 @@ const back = () => {
  * 其它方式（导入 URL / 本地目录）建完就成了，不用再管。
  */
 const run = async (action: () => Promise<SkillInfo>, onDone?: (skill: SkillInfo) => void) => {
+  if (!ensureAgentTypes()) return
   if (busy.value) return
   busy.value = true
   error.value = ''
   try {
-    const skill = await action()
+    const created = await action()
+    const skill = await applyAgentTypes(created)
     if (onDone) {
       onDone(skill)
     } else {
@@ -385,6 +463,7 @@ const submitRuntime = async () => {
     error.value = '请先勾选要复制的 skill'
     return
   }
+  if (!ensureAgentTypes()) return
   if (busy.value) return
   busy.value = true
   error.value = ''
@@ -392,7 +471,7 @@ const submitRuntime = async () => {
   let last: SkillInfo | null = null
   for (const path of paths) {
     try {
-      last = await importRuntimeSkill(path)
+      last = await applyAgentTypes(await importRuntimeSkill(path))
     } catch (err) {
       failed.push(err instanceof Error ? err.message : String(err))
     }
@@ -666,6 +745,38 @@ watch(
       </NSpin>
     </div>
 
+    <!-- 类型：绑定到哪些 agent（新增必填，可多选，带图标） -->
+    <div v-if="step !== 'chooser'" class="form type-field">
+      <span class="field-label">类型 <em class="type-required" aria-hidden="true">*</em></span>
+      <div class="type-picker">
+        <NInput v-model:value="agentQuery" size="small" clearable placeholder="筛选 agent…" />
+        <div class="type-options" role="group" aria-label="类型（可多选）">
+          <span v-if="agentsLoading" class="type-loading">加载中…</span>
+          <button
+            v-for="option in filteredAgentOptions"
+            :key="option.value"
+            type="button"
+            class="type-option"
+            :class="{ active: agentTypes.includes(option.value) }"
+            :aria-pressed="agentTypes.includes(option.value)"
+            :style="
+              agentTypes.includes(option.value)
+                ? { background: agentIconBgOf(option.value) }
+                : undefined
+            "
+            @click="toggleAgentType(option.value)"
+          >
+            <img class="type-option-icon" :src="option.icon" :alt="option.label" />
+            {{ option.label }}
+          </button>
+          <span v-if="!agentsLoading && !filteredAgentOptions.length" class="type-loading">
+            没有匹配的 agent
+          </span>
+        </div>
+      </div>
+      <small class="field-hint"> 必填，可绑多个；智能体页只会列出所选 agent 的 skill。 </small>
+    </div>
+
     <p v-if="error" class="error-text" role="alert">{{ error }}</p>
 
     <!-- 底部操作 -->
@@ -883,6 +994,58 @@ watch(
 .field-hint {
   font-size: 11px;
   line-height: 1.5;
+  color: var(--c-text-4);
+}
+
+.type-required {
+  color: #d03050;
+  font-style: normal;
+}
+
+.type-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.type-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.type-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px 0 6px;
+  border: 1px solid var(--c-border);
+  border-radius: 13px;
+  background: var(--c-surface);
+  color: var(--c-text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.type-option:hover {
+  border-color: var(--c-border-strong);
+}
+
+.type-option.active {
+  border-color: transparent;
+  color: var(--c-text);
+  font-weight: 500;
+}
+
+.type-option-icon {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+}
+
+.type-loading {
+  font-size: 12px;
   color: var(--c-text-4);
 }
 

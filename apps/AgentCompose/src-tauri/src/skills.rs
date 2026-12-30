@@ -24,6 +24,16 @@ pub fn skills_git_repos(app: AppHandle) -> Result<Vec<GitRepo>, String> {
     agentspace_core::skills::skills_git_repos(&paths::of(&app))
 }
 
+/// 设置 skill 绑定的类型（agent 命令名，可多个）。
+#[tauri::command]
+pub fn skills_set_agents(
+    app: AppHandle,
+    name: String,
+    agents: Vec<String>,
+) -> Result<SkillInfo, String> {
+    agentspace_core::skills::skills_set_agents(&paths::of(&app), name, agents)
+}
+
 /// 列出 Skill 仓库里的 skill。
 #[tauri::command]
 pub fn skills_list(app: AppHandle) -> Result<Vec<SkillInfo>, String> {

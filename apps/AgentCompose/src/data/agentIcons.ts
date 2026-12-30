@@ -81,6 +81,27 @@ export const agentIconOf = (command: string): string => {
   return map[command] ?? agentIcons.openai
 }
 
+/** 命令名 → 展示名（与 `agentspace-core` 的 AGENT_SPECS 一致） */
+export const agentNameOf = (command: string): string => {
+  const map: Record<string, string> = {
+    claude: 'Claude Code',
+    codex: 'Codex',
+    gemini: 'Gemini CLI',
+    grok: 'Grok Build',
+    opencode: 'OpenCode',
+    openclaw: 'OpenClaw',
+    hermes: 'Hermes',
+    pi: 'Pi',
+    omp: 'Oh My Pi',
+    mcode: 'MiniMax Code',
+    kimi: 'Kimi Code',
+    dsh: 'DeepSeek Harness',
+    agy: 'Antigravity CLI',
+    copilot: 'GitHub Copilot CLI',
+  }
+  return map[command] ?? command
+}
+
 /**
  * 图标底色。
  *

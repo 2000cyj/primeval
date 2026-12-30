@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onMounted, ref, watch, type Component } from 'vue'
-import { NButton, NCheckbox, NIcon, NModal, NSpace, NSwitch, NTag, useMessage } from 'naive-ui'
+import {
+  NButton,
+  NCheckbox,
+  NIcon,
+  NModal,
+  NSpace,
+  NSwitch,
+  NTag,
+  NTooltip,
+  useMessage,
+} from 'naive-ui'
 import { Plus, RefreshCw } from 'lucide-vue-next'
 import { Github } from 'lucide-vue-next'
 import {
@@ -14,6 +24,7 @@ import {
   Pencil,
 } from 'lucide-vue-next'
 import { type Skill } from '@/data/skills'
+import { agentIconBgOf, agentIconOf, agentNameOf } from '@/data/agentIcons'
 import { useCreatedAgents } from '@/data/createdAgents'
 import {
   listSkills,
@@ -105,6 +116,8 @@ const matchFilters = (skill: Skill): boolean => {
       : skill.agentNames.some((name) => agent.includes(name))
     if (!hit) return false
   }
+  const type = filters.value.type ?? []
+  if (type.length && !skill.agents.some((item) => type.includes(item))) return false
   return true
 }
 
@@ -195,9 +208,26 @@ const filterGroups = computed<FilterGroup[]>(() => {
     agentOptions.push({ value: NO_AGENT, label: '暂无使用者', count: orphanCount })
   }
 
+  // 类型：按绑定的 agent 统计
+  const typeCount = new Map<string, number>()
+  for (const skill of all) {
+    for (const item of skill.agents) {
+      typeCount.set(item, (typeCount.get(item) ?? 0) + 1)
+    }
+  }
+  const typeOptions: FilterOption[] = [...typeCount.entries()]
+    .map(([value, count]) => ({
+      value,
+      label: agentNameOf(value),
+      count,
+      iconUrl: agentIconOf(value),
+    }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+
   return [
     { key: 'status', label: '使用状态', options: statusOptions },
     { key: 'source', label: '数据来源', options: sourceOptions },
+    { key: 'type', label: '类型', options: typeOptions },
     { key: 'agent', label: '被谁使用', options: agentOptions },
   ]
 })
@@ -323,6 +353,7 @@ const toDisplaySkill = (info: SkillInfo): Skill => {
     description: info.description || '（暂无描述）',
     // 使用者 = 绑定了这个 skill 的智能体名称（按相对路径引用匹配）
     agentNames: agentNamesFor(info.relativePath),
+    agents: info.agents,
     // 取不到文件修改时间时后端给 0 —— 那是「未知」，不是 1970 年
     updated: info.updatedAtMs ? formatDateTime(info.updatedAtMs) : '—',
     // 排序用原始值 —— 格式化后的字符串没法比大小
@@ -576,6 +607,7 @@ const onDuplicated = (info: SkillInfo) => {
         </span>
         <span role="columnheader">名称</span>
         <span role="columnheader">数据来源</span>
+        <span role="columnheader">类型</span>
         <span role="columnheader">使用者</span>
         <span role="columnheader" :aria-sort="sortByTimeDesc ? 'descending' : 'ascending'">
           <button type="button" class="col-sort" @click="toggleTimeSort">
@@ -628,6 +660,36 @@ const onDuplicated = (info: SkillInfo) => {
             <span class="source-tag" :class="`source-${skill.source ?? 'manual'}`">
               {{ skill.source ?? '手动创建' }}
             </span>
+          </div>
+
+          <div class="cell-type" role="cell">
+            <NTooltip v-if="skill.agents.length" placement="top" :delay="200">
+              <template #trigger>
+                <span
+                  class="type-tags"
+                  :aria-label="skill.agents.map((agent) => agentNameOf(agent)).join('、')"
+                >
+                  <span
+                    v-for="agent in skill.agents.slice(0, 3)"
+                    :key="agent"
+                    class="type-tag"
+                    :style="{ background: agentIconBgOf(agent) }"
+                  >
+                    <img class="type-icon" :src="agentIconOf(agent)" :alt="agentNameOf(agent)" />
+                  </span>
+                  <span v-if="skill.agents.length > 3" class="type-more tnum">
+                    +{{ skill.agents.length - 3 }}
+                  </span>
+                </span>
+              </template>
+              <div class="type-tip">
+                <span v-for="agent in skill.agents" :key="agent" class="type-tip-row">
+                  <img class="type-tip-icon" :src="agentIconOf(agent)" alt="" />
+                  {{ agentNameOf(agent) }}
+                </span>
+              </div>
+            </NTooltip>
+            <span v-else class="type-more">—</span>
           </div>
 
           <div class="cell-users" role="cell">
@@ -781,7 +843,7 @@ const onDuplicated = (info: SkillInfo) => {
 .table-grid {
   display: grid;
   /* 第一列是多选框，固定宽度；「使用者」列也固定宽度，标签多了换行 */
-  grid-template-columns: 28px 34fr 14fr 200px 15fr 9fr 6fr;
+  grid-template-columns: 28px 30fr 13fr 110px 190px 15fr 9fr 6fr;
   align-items: center;
   column-gap: 12px;
   padding: 0 20px;
@@ -886,6 +948,59 @@ const onDuplicated = (info: SkillInfo) => {
 .source-duplicate {
   background: #f1f1ee;
   color: #5c5c58;
+}
+
+.cell-type {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.type-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.type-tag {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+
+.type-icon {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+.type-more {
+  margin-left: 2px;
+  font-size: 11px;
+  color: var(--c-text-3);
+}
+
+.type-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 2px;
+}
+
+.type-tip-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.type-tip-icon {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
 }
 
 .cell-users {

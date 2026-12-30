@@ -352,6 +352,7 @@ const submit = async (): Promise<void> => {
         v-model:mcp-servers="selectedMcpServers"
         v-model:extensions="selectedExtensions"
         v-model:wiki-pages="selectedWikiPages"
+        :agent="selectedHarness ?? 'pi'"
       />
     </div>
 

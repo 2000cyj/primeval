@@ -121,6 +121,9 @@ pub struct CreateArgs {
     /// 指令正文（SKILL.md 的正文部分）
     #[arg(long, default_value = "")]
     body: String,
+    /// 绑定的类型（agent 命令名，如 pi；可重复或逗号分隔），不传 = 默认 pi
+    #[arg(long = "agent", value_delimiter = ',')]
+    agent: Vec<String>,
 }
 
 #[derive(Args, Debug)]
@@ -162,6 +165,9 @@ pub struct ImportArgs {
     /// 目录里有多个 skill 时全部导入（默认只导一个）
     #[arg(long)]
     all: bool,
+    /// 绑定的类型（agent 命令名，如 pi；可重复或逗号分隔），不传 = 默认 pi
+    #[arg(long = "agent", value_delimiter = ',')]
+    agent: Vec<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -237,13 +243,24 @@ fn list(paths: &Paths, args: ListArgs) -> u8 {
                 item.name.clone(),
                 if item.enabled { "启用".into() } else { "停用".into() },
                 item.source.clone(),
+                item.agents.join(","),
                 format!("{} 个文件", item.file_count),
                 item.description.clone(),
             ]
         })
         .collect();
-    output::table(&["名称", "状态", "来源", "文件", "描述"], &rows);
+    output::table(&["名称", "状态", "来源", "类型", "文件", "描述"], &rows);
     0
+}
+
+/// 给 skill 设类型（没传 --agent 就不动，读出来默认 pi）。
+fn apply_agents(paths: &Paths, name: &str, agents: &[String]) {
+    if agents.is_empty() {
+        return;
+    }
+    if let Err(error) = skills::skills_set_agents(paths, name.to_string(), agents.to_vec()) {
+        eprintln!("设置 skill「{name}」类型失败：{error}");
+    }
 }
 
 fn get(paths: &Paths, args: GetArgs) -> u8 {
@@ -295,6 +312,7 @@ fn create(paths: &Paths, args: CreateArgs) -> u8 {
                 }
             }
             println!("已创建 skill「{}」（{}）", info.name, info.relative_path);
+            apply_agents(paths, &info.name, &args.agent);
             0
         }
         Err(error) => {
@@ -399,6 +417,7 @@ fn import(paths: &Paths, args: ImportArgs) -> u8 {
         });
         return match result {
             Ok(info) => {
+                apply_agents(paths, &info.name, &args.agent);
                 println!("已导入 skill「{}」（{}）", info.name, info.relative_path);
                 0
             }
@@ -414,6 +433,7 @@ fn import(paths: &Paths, args: ImportArgs) -> u8 {
         match skills::skills_import_local_all(paths, source) {
             Ok(items) => {
                 for info in &items {
+                    apply_agents(paths, &info.name, &args.agent);
                     println!("已导入 skill「{}」（{}）", info.name, info.relative_path);
                 }
                 println!("共导入 {} 个 skill。", items.len());
@@ -427,6 +447,7 @@ fn import(paths: &Paths, args: ImportArgs) -> u8 {
     } else {
         match skills::skills_import_local(paths, source) {
             Ok(info) => {
+                apply_agents(paths, &info.name, &args.agent);
                 println!("已导入 skill「{}」（{}）", info.name, info.relative_path);
                 0
             }

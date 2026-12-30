@@ -22,6 +22,8 @@ export type FilterOption = {
   count: number
   /** 可选的小图标 */
   icon?: Component
+  /** 可选的图片图标（如 agent 图标） */
+  iconUrl?: string
 }
 
 export type FilterGroup = {
@@ -217,7 +219,10 @@ const summary = (group: FilterGroup): string => {
                 <Check />
               </NIcon>
             </span>
-            <span v-if="option.icon" class="option-icon" aria-hidden="true">
+            <span v-if="option.iconUrl" class="option-icon" aria-hidden="true">
+              <img class="option-icon-img" :src="option.iconUrl" alt="" />
+            </span>
+            <span v-else-if="option.icon" class="option-icon" aria-hidden="true">
               <NIcon :size="13">
                 <component :is="option.icon" />
               </NIcon>
@@ -363,6 +368,12 @@ const summary = (group: FilterGroup): string => {
   place-items: center;
   flex: none;
   color: var(--c-text-4);
+}
+
+.option-icon-img {
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
 }
 
 .option-label {

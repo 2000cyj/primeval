@@ -142,6 +142,7 @@ const copyCommand = (text: string, label: string): void => {
         v-model:mcp-servers="mcpServers"
         v-model:extensions="extensions"
         v-model:wiki-pages="wikiPages"
+        :agent="agent?.runtime ?? null"
       />
 
       <section class="card run-card">

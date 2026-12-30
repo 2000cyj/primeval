@@ -1256,6 +1256,7 @@ pub fn run() {
             skills::skills_import_runtime,
             skills::skills_remove,
             skills::skills_set_enabled,
+            skills::skills_set_agents,
             skills::skills_read,
             skills::skills_update,
             skills::skills_duplicate,
