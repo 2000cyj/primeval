@@ -39,8 +39,8 @@ const onLeave = (): void => {
   if (!focused.value) open.value = false
 }
 
-/** 是否展开（always 时一直展开） */
-const isOpen = computed(() => props.always || open.value)
+/** 是否展开（always 时一直展开；有输入内容时不收起，否则文字会被隐藏） */
+const isOpen = computed(() => props.always || open.value || props.modelValue.length > 0)
 </script>
 
 <template>
