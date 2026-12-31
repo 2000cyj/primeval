@@ -110,6 +110,7 @@ export const EXTENSION_COMMANDS = {
   template: 'extensions_template',
   marketSearch: 'extensions_market_search',
   installNpm: 'extensions_install_npm',
+  importLocal: 'extensions_import_local',
   removeLibrary: 'extensions_remove_library',
 } as const
 
@@ -221,6 +222,23 @@ export async function installExtensionFromNpm(name: string): Promise<CommandOutp
     return await invoke<CommandOutput>(EXTENSION_COMMANDS.installNpm, { name })
   } catch (error) {
     throw fail('安装扩展', error)
+  }
+}
+
+/** 导入本地已有扩展（目录或 .ts / .js 文件）到工具箱 */
+export async function importLocalExtension(
+  path: string,
+  name?: string,
+  force = false,
+): Promise<CommandOutput> {
+  try {
+    return await invoke<CommandOutput>(EXTENSION_COMMANDS.importLocal, {
+      path,
+      name: name ?? null,
+      force,
+    })
+  } catch (error) {
+    throw fail('导入扩展', error)
   }
 }
 

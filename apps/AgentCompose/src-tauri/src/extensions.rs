@@ -114,6 +114,25 @@ pub async fn extensions_install_npm(
     }
 }
 
+/// 导入本地已有扩展（目录或 .ts / .js 文件）到工具箱。
+#[tauri::command]
+pub fn extensions_import_local(
+    app: AppHandle,
+    path: String,
+    name: Option<String>,
+    force: Option<bool>,
+) -> Result<CommandOutput, String> {
+    match extensions::import_custom(
+        &paths::of(&app),
+        &PathBuf::from(path),
+        name.as_deref(),
+        force.unwrap_or(false),
+    ) {
+        Ok(info) => Ok(ok(format!("已导入 {} → {}", info.name, info.path.display()))),
+        Err(error) => Ok(fail(error)),
+    }
+}
+
 /// 删掉工具箱里的一个扩展。
 #[tauri::command]
 pub fn extensions_remove_library(

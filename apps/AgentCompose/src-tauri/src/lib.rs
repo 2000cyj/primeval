@@ -1274,6 +1274,7 @@ pub fn run() {
             extensions::extensions_template,
             extensions::extensions_market_search,
             extensions::extensions_install_npm,
+            extensions::extensions_import_local,
             extensions::extensions_remove_library,
             mcp_ensure_sidecar,
             mcp_search_registry,

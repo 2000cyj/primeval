@@ -34,6 +34,8 @@ pub enum ExtensionCmd {
     Get(GetArgs),
     /// 从 npm 装一个扩展到工具箱
     Install(InstallArgs),
+    /// 导入本地已有扩展（目录或 .ts / .js 文件）到工具箱
+    Import(ImportArgs),
     /// 卸掉工具箱里的一个扩展（npm 或自定义）
     Remove(RemoveArgs),
     /// 新建一个自定义扩展（用模板打底）
@@ -83,6 +85,24 @@ pub struct GetArgs {
 pub struct InstallArgs {
     /// npm 包名（如 pi-subagents / @scope/pkg）
     package: String,
+    /// 输出格式
+    #[arg(long, value_enum, default_value = "text")]
+    format: Format,
+    /// 输出 JSON（等价于 --format json）
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ImportArgs {
+    /// 本地扩展目录或 .ts / .js 文件
+    path: String,
+    /// 导入后的扩展名（默认取目录名 / 文件名）
+    #[arg(long)]
+    name: Option<String>,
+    /// 覆盖已有的同名扩展
+    #[arg(long)]
+    force: bool,
     /// 输出格式
     #[arg(long, value_enum, default_value = "text")]
     format: Format,
@@ -184,6 +204,7 @@ impl ExtensionCmd {
             ExtensionCmd::List(args) => list(paths, &args),
             ExtensionCmd::Get(args) => get(paths, &args),
             ExtensionCmd::Install(args) => install(paths, &args),
+            ExtensionCmd::Import(args) => import(paths, &args),
             ExtensionCmd::Remove(args) => remove(paths, &args),
             ExtensionCmd::Create(args) => create(paths, &args),
             ExtensionCmd::Read(args) => read(paths, &args),
@@ -335,6 +356,28 @@ fn install(paths: &Paths, args: &InstallArgs) -> u8 {
                 output::json(&serde_json::json!({ "error": error }));
             } else {
                 eprintln!("安装失败：{error}");
+            }
+            EXIT_FAIL
+        }
+    }
+}
+
+fn import(paths: &Paths, args: &ImportArgs) -> u8 {
+    let source = std::path::PathBuf::from(args.path.trim());
+    match extensions::import_custom(paths, &source, args.name.as_deref(), args.force) {
+        Ok(info) => {
+            if output::wants_json(args.format, args.json) {
+                output::json(&info);
+            } else {
+                println!("已导入 {} → {}", info.name, info.path.display());
+            }
+            EXIT_OK
+        }
+        Err(error) => {
+            if output::wants_json(args.format, args.json) {
+                output::json(&serde_json::json!({ "error": error }));
+            } else {
+                eprintln!("导入失败：{error}");
             }
             EXIT_FAIL
         }

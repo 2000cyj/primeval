@@ -617,22 +617,130 @@ pub fn read_custom(paths: &Paths, name: &str) -> Result<String, String> {
     std::fs::read_to_string(&target).map_err(|e| format!("读取失败：{e}"))
 }
 
-/// 写一个自定义扩展的源码。
-///
-/// 自定义扩展就一个 `index.ts` —— pi 直接加载它。返回写到哪了。
-pub fn write_custom(paths: &Paths, name: &str, code: &str) -> Result<PathBuf, String> {
+/// 校验自定义扩展名（不能为空、不能带路径分隔符或 `..`）。
+fn validate_custom_name(name: &str) -> Result<String, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err("扩展名不能为空".to_string());
     }
-    if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
+    if trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || trimmed == "."
+    {
         return Err("扩展名不合法".to_string());
     }
-    let dir = library_dir(paths).join("custom").join(trimmed);
+    Ok(trimmed.to_string())
+}
+
+/// 写一个自定义扩展的源码。
+///
+/// 自定义扩展就一个 `index.ts` —— pi 直接加载它。返回写到哪了。
+pub fn write_custom(paths: &Paths, name: &str, code: &str) -> Result<PathBuf, String> {
+    let trimmed = validate_custom_name(name)?;
+    let dir = library_dir(paths).join("custom").join(&trimmed);
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败：{e}"))?;
     let target = dir.join("index.ts");
     std::fs::write(&target, code).map_err(|e| format!("写入失败：{e}"))?;
     Ok(target)
+}
+
+/// 把一个本地已有扩展（目录或 `.ts` / `.js` 文件）导入工具箱自定义扩展。
+///
+/// - 单文件：改名为 `index.ts` / `index.js` 放进 `custom/<name>/`
+/// - 目录：整目录原样复制（子目录、`node_modules` 一起带上），要求目录里
+///   有 `index.ts` / `index.js` 或 `package.json` 的 `pi.extensions` 声明
+///
+/// `name` 不传时取目录名 / 文件名；同名扩展存在时只有 `force` 才覆盖。
+/// 复制到临时目录成功后再替换目标目录，避免复制中途失败留下半个扩展。
+pub fn import_custom(
+    paths: &Paths,
+    source: &Path,
+    name: Option<&str>,
+    force: bool,
+) -> Result<ExtensionInfo, String> {
+    if !source.exists() {
+        return Err(format!("没找到扩展：{}", source.display()));
+    }
+    let default_name = if source.is_dir() {
+        source
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+    } else {
+        source
+            .file_stem()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+    };
+    let trimmed = validate_custom_name(name.unwrap_or(&default_name))?;
+    let custom_root = library_dir(paths).join("custom");
+    let target = custom_root.join(&trimmed);
+    if target.exists() && !force {
+        return Err(format!("已存在同名扩展：{trimmed}（要覆盖加 --force）"));
+    }
+    if !source.is_dir() && !source.is_file() {
+        return Err(format!("不是文件也不是目录：{}", source.display()));
+    }
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let staging = library_dir(paths).join(format!(".import-{}-{nonce}", std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+
+    let copied = (|| -> Result<(), String> {
+        fs::create_dir_all(&staging).map_err(|e| format!("创建临时目录失败：{e}"))?;
+        if source.is_dir() {
+            let has_extension = source.join("index.ts").is_file()
+                || source.join("index.js").is_file()
+                || !read_declared_extensions(source).is_empty();
+            if !has_extension {
+                return Err(
+                    "目录里没找到扩展（需要 index.ts / index.js 或 package.json 的 pi.extensions）"
+                        .to_string(),
+                );
+            }
+            copy_dir(source, &staging)?;
+        } else {
+            let ext = source
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            let target_file = match ext.as_str() {
+                "ts" => "index.ts",
+                "js" => "index.js",
+                _ => return Err("只支持导入 .ts / .js 扩展文件或扩展目录".to_string()),
+            };
+            fs::copy(source, staging.join(target_file))
+                .map_err(|e| format!("复制文件失败：{e}"))?;
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = copied {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    fs::create_dir_all(&custom_root).map_err(|e| format!("创建目录失败：{e}"))?;
+    if target.exists() {
+        if let Err(error) = fs::remove_dir_all(&target) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(format!("删除旧扩展失败：{error}"));
+        }
+    }
+    if let Err(error) = fs::rename(&staging, &target) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(format!("导入失败：{error}"));
+    }
+
+    scan_package(&target, ExtensionSourceKind::Custom, Some(trimmed))
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            "导入后没找到扩展（需要 index.ts / index.js 或 package.json 的 pi.extensions）".to_string()
+        })
 }
 
 /// 删掉工具箱里的一个扩展（npm 或自定义）。
@@ -993,6 +1101,40 @@ mod tests {
 
 
 
+
+    #[test]
+    fn imports_local_extension_dir_and_file() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base = std::env::temp_dir().join(format!(
+            "agentspace-core-import-{}-{nonce}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let paths = Paths::new(&base);
+
+        let source_dir = base.join("my-hook");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::write(source_dir.join("index.js"), "export default function () {}").unwrap();
+        std::fs::write(source_dir.join("helper.js"), "export const x = 1").unwrap();
+        let info = import_custom(&paths, &source_dir, None, false).unwrap();
+        assert_eq!(info.name, "my-hook");
+        let imported = library_dir(&paths).join("custom").join("my-hook");
+        assert!(imported.join("index.js").is_file());
+        assert!(imported.join("helper.js").is_file());
+        assert!(import_custom(&paths, &source_dir, None, false).is_err());
+        assert!(import_custom(&paths, &source_dir, None, true).is_ok());
+
+        let single = base.join("single.ts");
+        std::fs::write(&single, "export default function () {}").unwrap();
+        let info = import_custom(&paths, &single, Some("renamed"), false).unwrap();
+        assert_eq!(info.name, "renamed");
+        assert!(library_dir(&paths).join("custom").join("renamed").join("index.ts").is_file());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn scans_ts_files_and_dirs() {

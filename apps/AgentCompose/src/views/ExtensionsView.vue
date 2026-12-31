@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { NButton, NIcon, NInput, NModal, NSpin, NTabPane, NTabs, useMessage } from 'naive-ui'
+import { open } from '@tauri-apps/plugin-dialog'
 import {
   ArrowUpRight,
   Blocks,
@@ -11,12 +12,14 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  Upload,
 } from 'lucide-vue-next'
 import PiGlyph from '@/components/PiGlyph.vue'
 import HoverSearch from '@/components/HoverSearch.vue'
 import EllipsisText from '@/components/EllipsisText.vue'
 import {
   extensionTemplate,
+  importLocalExtension,
   isToolboxSource,
   listExtensions,
   openExternal,
@@ -269,6 +272,41 @@ const install = async (item: MarketplacePackage): Promise<void> => {
     await ops.install(item.name)
   } finally {
     installing.value = ''
+  }
+}
+
+// ── 导入已有扩展 ──
+
+const importing = ref(false)
+
+const importLocal = async (path: string): Promise<void> => {
+  importing.value = true
+  try {
+    const result = await importLocalExtension(path)
+    if (!result.ok) {
+      message.error(result.message)
+      return
+    }
+    message.success(result.message)
+    await loadInstalled()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    importing.value = false
+  }
+}
+
+const pickImport = async (directory: boolean): Promise<void> => {
+  try {
+    const picked = await open({
+      multiple: false,
+      directory,
+      title: directory ? '选择扩展目录' : '选择扩展文件',
+      ...(directory ? {} : { filters: [{ name: 'Pi 扩展', extensions: ['ts', 'js'] }] }),
+    })
+    if (typeof picked === 'string') await importLocal(picked)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -566,14 +604,32 @@ onUnmounted(() => {
             <code class="mono">function (pi: ExtensionAPI)</code>
             。Pi 用 jiti 加载，不需要编译。
           </p>
-          <NButton size="small" type="primary" @click="openEditor()">
-            <template #icon>
-              <NIcon :size="14">
-                <Plus />
-              </NIcon>
-            </template>
-            新建扩展
-          </NButton>
+          <div class="custom-actions">
+            <NButton size="small" :loading="importing" @click="pickImport(true)">
+              <template #icon>
+                <NIcon :size="14">
+                  <Upload />
+                </NIcon>
+              </template>
+              导入目录
+            </NButton>
+            <NButton size="small" :loading="importing" @click="pickImport(false)">
+              <template #icon>
+                <NIcon :size="14">
+                  <Upload />
+                </NIcon>
+              </template>
+              导入文件
+            </NButton>
+            <NButton size="small" type="primary" @click="openEditor()">
+              <template #icon>
+                <NIcon :size="14">
+                  <Plus />
+                </NIcon>
+              </template>
+              新建扩展
+            </NButton>
+          </div>
         </div>
 
         <div class="card custom-card">
@@ -986,6 +1042,12 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.6;
   color: var(--c-text-3);
+}
+
+.custom-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
 }
 
 .custom-card {
